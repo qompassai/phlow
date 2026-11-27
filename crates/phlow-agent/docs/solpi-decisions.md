@@ -129,6 +129,24 @@ archive; the injection shape under a compaction storm; storm bounds),
 plus the Phase 1 protocol re-run against Phase 0's numbers, recorded
 in the Phase 1 record.
 
+**Phase 2 note (2026-11-27, PROPOSED — branch
+`pax/manuscript-phase2-20261127`, not landed):** the Phase 1 protocol's
+one P-specific regression was task A1, which turn-cap-looped under arm
+P at both budgets after passing under the model-driven arm. The
+diagnosis (manuscript-phase2-20261127/A1-DIAGNOSIS.md) found the
+indicator's blind spot: it surfaces findings (the tally) and collapsed
+ranges (the archive index), but nothing certifies *completion* — the
+model externalized its findings to the tally, reached the end of its
+input sweep with durable state that could not tell it the sweep was
+done, and re-consumed the corpus a page at a time until the cap. The
+response, built on section 6.4's own discoverability principle, is a
+host-reported **coverage** note on the indicator
+(`ContextLedger::record_coverage`, bounded by `COVERAGE_BYTES_MAX`),
+mirroring `record_true_prompt_tokens`: host-fed, never an event, so
+no compaction path can reach it. The witness harness gained the same
+line and A1 then concluded at both budgets (diagnosis runs, labelled
+as such in the diagnosis record).
+
 ## Bounds (named, with units)
 
 | Bound | Value | Rationale |
@@ -146,6 +164,7 @@ in the Phase 1 record.
 | `EVENT_BYTES_MAX` (context_api) | 256 KiB | One event cannot carry a corpus |
 | `TALLY_ENTRIES_MAX` | 128 | The pinned tally stays reviewable at a glance |
 | `TALLY_VALUE_BYTES_MAX` | 1024 B | A tally entry is a figure, not a document |
+| `COVERAGE_BYTES_MAX` | 1024 B | A coverage note is a completion certificate, not a document |
 | `ARCHIVE_TAGS_MAX` | 64 | Archive index stays surfacable in the indicator |
 | `COLLAPSE_SUMMARY_BYTES_MAX` | 64 KiB | A collapse summary cannot smuggle the range back in |
 | `LIVE_TAIL_EVENTS` | 10 events | The working set is never a harness candidate |

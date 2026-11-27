@@ -29,6 +29,17 @@
 //!   are admitted whole, in order, until the turn budget would be
 //!   exceeded; the rest are deferred to the caller — never truncated.
 //!
+//! - The indicator also surfaces **consumption coverage** when the
+//!   host reports it ([`ContextLedger::record_coverage`]): what part
+//!   of the addressable input space has already been consumed, in the
+//!   host's own terms. Phase 2's A1 diagnosis showed why it belongs:
+//!   the tally holds confirmed *findings* and the archive index holds
+//!   collapsed ranges, but neither certifies *completion* — a model
+//!   that had externalized its findings to the tally reached the end
+//!   of its input sweep with durable state that could not tell it the
+//!   sweep was done, and re-consumed the corpus until the turn cap.
+//!   Coverage is the completion certificate the tally cannot be.
+//!
 //! Honest scope: this API buys answer survival under context pressure,
 //! not token economy. Phase 0 measured the managed arm at 5–10x the
 //! tokens of the unmanaged one, with zero savings; nothing in this
@@ -54,6 +65,9 @@ pub const TALLY_KEY_CHARS_MAX: usize = 128;
 
 /// Maximum bytes of a tally value.
 pub const TALLY_VALUE_BYTES_MAX: usize = 1024;
+
+/// Maximum bytes in a host-reported coverage note.
+pub const COVERAGE_BYTES_MAX: usize = 1024;
 
 /// Maximum archived ranges held at once.
 pub const ARCHIVE_TAGS_MAX: usize = 64;
@@ -190,6 +204,12 @@ pub struct UsageIndicator {
     pub tally_entries: usize,
     /// The archive index: every tag, with its size.
     pub archives: Vec<ArchiveEntry>,
+    /// Host-reported consumption coverage (see
+    /// [`ContextLedger::record_coverage`]): what part of the
+    /// addressable input space has already been consumed, in the
+    /// host's own terms. `None` until the host reports it — the
+    /// indicator never invents a completion state.
+    pub coverage: Option<String>,
 }
 
 /// The outcome of per-turn tool-result admission.
@@ -269,6 +289,13 @@ pub enum ContextApiError {
         /// The maximum.
         max: usize,
     },
+    /// A coverage note exceeded [`COVERAGE_BYTES_MAX`] bytes.
+    CoverageTooLarge {
+        /// The rejected size in bytes.
+        bytes: usize,
+        /// The maximum.
+        max: usize,
+    },
     /// A collapse summary exceeded [`COLLAPSE_SUMMARY_BYTES_MAX`] bytes.
     SummaryTooLarge {
         /// The rejected size in bytes.
@@ -336,6 +363,9 @@ impl fmt::Display for ContextApiError {
             }
             ContextApiError::ArchiveFull { max } => {
                 write!(f, "archive is at its maximum of {max} ranges")
+            }
+            ContextApiError::CoverageTooLarge { bytes, max } => {
+                write!(f, "coverage note {bytes} bytes exceeds maximum {max}")
             }
             ContextApiError::SummaryTooLarge { bytes, max } => {
                 write!(f, "collapse summary {bytes} bytes exceeds maximum {max}")
@@ -422,6 +452,7 @@ pub struct ContextLedger {
     next_id: u64,
     budget_tokens: u64,
     true_prompt_tokens: Option<u64>,
+    coverage: Option<String>,
 }
 
 impl ContextLedger {
@@ -450,6 +481,7 @@ impl ContextLedger {
             next_id: 1,
             budget_tokens,
             true_prompt_tokens: None,
+            coverage: None,
         })
     }
 
@@ -683,6 +715,25 @@ impl ContextLedger {
         self.true_prompt_tokens = Some(tokens);
     }
 
+    /// Record the host's consumption-coverage note: what part of the
+    /// addressable input space the model has already consumed, in the
+    /// host's own terms (for example, which documents it has been
+    /// served and which remain). The usage indicator surfaces it
+    /// beside the tally and the archive index, so completion is
+    /// certifiable from durable state. The note is host state, not an
+    /// event: no compaction path can reach it. Bounded by
+    /// [`COVERAGE_BYTES_MAX`].
+    pub fn record_coverage(&mut self, coverage: &str) -> Result<(), ContextApiError> {
+        if coverage.len() > COVERAGE_BYTES_MAX {
+            return Err(ContextApiError::CoverageTooLarge {
+                bytes: coverage.len(),
+                max: COVERAGE_BYTES_MAX,
+            });
+        }
+        self.coverage = Some(coverage.to_string());
+        Ok(())
+    }
+
     /// The usage indicator, as shown to the model after each turn.
     pub fn usage(&self) -> UsageIndicator {
         let pressure = self
@@ -699,6 +750,7 @@ impl ContextLedger {
                 .fold(0usize, |acc, e| acc.saturating_add(e.content.len())),
             tally_entries: self.tally.len(),
             archives: self.archive_index(),
+            coverage: self.coverage.clone(),
         }
     }
 
@@ -852,8 +904,8 @@ pub fn admit_tool_results(
 #[cfg(test)]
 mod tests {
     use super::{
-        ARCHIVE_TAGS_MAX, Admission, ContextApiError, ContextLedger, EVENT_BYTES_MAX, EventKind,
-        TALLY_ENTRIES_MAX, TallyAuthor, admit_tool_results,
+        ARCHIVE_TAGS_MAX, Admission, COVERAGE_BYTES_MAX, ContextApiError, ContextLedger,
+        EVENT_BYTES_MAX, EventKind, TALLY_ENTRIES_MAX, TallyAuthor, admit_tool_results,
     };
     use crate::solpi::context_compact::CompactionPolicy;
 
@@ -988,6 +1040,29 @@ mod tests {
         assert_eq!(
             usage.archives[0].bytes,
             "read_doc PRJ-1".len() + "budget 450".len()
+        );
+    }
+
+    #[test]
+    fn usage_indicator_surfaces_host_reported_coverage() {
+        let mut ledger = ledger();
+        assert_eq!(ledger.usage().coverage, None, "no coverage reported yet");
+        ledger
+            .record_coverage("documents read: 24 of 24; not yet read: none")
+            .expect("coverage within bound");
+        assert_eq!(
+            ledger.usage().coverage.as_deref(),
+            Some("documents read: 24 of 24; not yet read: none")
+        );
+        let too_long = "x".repeat(COVERAGE_BYTES_MAX + 1);
+        assert!(matches!(
+            ledger.record_coverage(&too_long),
+            Err(ContextApiError::CoverageTooLarge { .. })
+        ));
+        // The rejected note did not replace the recorded one.
+        assert_eq!(
+            ledger.usage().coverage.as_deref(),
+            Some("documents read: 24 of 24; not yet read: none")
         );
     }
 
