@@ -129,8 +129,8 @@ archive; the injection shape under a compaction storm; storm bounds),
 plus the Phase 1 protocol re-run against Phase 0's numbers, recorded
 in the Phase 1 record.
 
-**Phase 2 note (2026-11-27, PROPOSED — branch
-`pax/manuscript-phase2-20261127`, not landed):** the Phase 1 protocol's
+**Phase 2 note (2026-11-27, ~~PROPOSED — branch
+`pax/manuscript-phase2-20261127`, not landed~~):** the Phase 1 protocol's
 one P-specific regression was task A1, which turn-cap-looped under arm
 P at both budgets after passing under the model-driven arm. The
 diagnosis (manuscript-phase2-20261127/A1-DIAGNOSIS.md) found the
@@ -146,6 +146,12 @@ mirroring `record_true_prompt_tokens`: host-fed, never an event, so
 no compaction path can reach it. The witness harness gained the same
 line and A1 then concluded at both budgets (diagnosis runs, labelled
 as such in the diagnosis record).
+
+**Status correction (2026-11-28):** the proposal above landed on
+main as commit `3980e31` (cherry-pick of `f944689`); tree
+`a56a4f18e40d71c320b4cc324556b15706a1429e`, delta exactly 2 files
+(+96/-2), workspace suite on primo 1198 passed / 0 failed / 29
+ignored.
 
 ## Bounds (named, with units)
 
