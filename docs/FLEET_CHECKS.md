@@ -75,8 +75,7 @@ not installed fails, never downloads.
 
 ```
 python3 tools/fleet-checks/shader_gate.py \
-  --workspace <ws> \
-  --declaration ~/.config/phlow/declarations/torogao-render3d-params.json
+  --workspace <ws>
 ```
 
 The torogao seat's fourth check (shader-tooling walk Item 5, plan
@@ -87,22 +86,27 @@ with the exact argv the build uses (`glslc -fshader-stage=<stage>
 -I<shader_dir> -o <out> <src>`); a compile failure is a defect,
 exit 1, with the compiler's diagnostic. (b) Parameter-block
 reflection diff: each compiled program is reflected with
-`spirv-cross --reflect` and its uniform / push-constant blocks
-(member name, type, offset) are diffed against the declared
-parameter block; any drift in either direction is a defect,
-exit 1, naming the member. The declaration is an operator-side
-artefact (outside the workspace, like the freeze record, so the
-measured tree cannot rewrite its own contract): the seat's copy
-is the interim `torogao-render3d-params/0-interim` declaration,
-generated from reflection of the seat shader set and cross-checked
-against the GLSL source member names, to be superseded by the
-shader programme's declaration file (walk Items 2+3) when it
-lands. With no declaration supplied, part (b) is NOT RUN and the
-check fails closed at exit 2 — a clean compile alone is never a
-pass. SSBO blocks are out of scope (runtime arrays, not
-host-filled parameter blocks), and the theodolite-diagnostics
-component named in plan §6 stays with the bridge routes (the
-commissioning brief scoped this check to (a) + (b)).
+`spirv-cross --reflect` and its uniform, storage, and
+push-constant blocks are diffed against the canonical declaration
+file `paramblocks.json` (format `torogao-paramblocks/1`, walk
+Items 2+3), consumed from the workspace tree itself at
+`crates/torogao-render3d/shaders/paramblocks.json`. The diff
+follows the declaration file's conventions, mirroring the Items
+2+3 gate: canonical blocks carry member lists, programs carry
+per-program expectations (the Uniforms block by prefix depth,
+push blocks declared inline per program), expected offsets are
+computed from the declared members under std140/std430 layout,
+and the declaration's `pending` section is never gated. Any
+drift in either direction is a defect, exit 1, naming the
+member. When the workspace tree carries no `paramblocks.json`,
+part (b) is NOT RUN and the check fails closed at exit 2 — a
+clean compile alone is never a pass. (The check originally
+diffed against an operator-side interim declaration,
+`torogao-render3d-params/0-interim`; that file was retired when
+the canonical declaration landed — see the Item 5 build record's
+supersession section.) The theodolite-diagnostics component
+named in plan §6 stays with the bridge routes (the commissioning
+brief scoped this check to (a) + (b)).
 
 ### `tree_freeze` — kind `check`
 
@@ -156,6 +160,17 @@ planted GLSL error exit 1, planted parameter rename exit 1 naming
 the member, removed declaration exit 2 — all through
 `phlow check --name shader_gate`, with the seat restored
 byte-identical and `tree_freeze` still green afterwards).
+The interim-declaration arrangement in that evidence was
+superseded later on 2026-12-01 by the canonical-declaration
+re-point recorded in the same build record: on a scratch seat at
+the canonical commit (torogao `a28df05d`) the machinery trials
+reproduce the contract (clean exit 0 with 138 declared members
+verified, planted GLSL error exit 1, planted rename exit 1
+naming both names, declaration unreachable exit 2, clean re-run
+exit 0); the PH-10 seat's frozen tree (torogao `cde6a69`)
+predates the canonical declaration, so on that seat the check
+now fails closed at exit 2 UNPROVEN until the seat is re-seated
+— see the build record's supersession section for the account.
 The same command without `--trusted` reports `"trusted": false`.
 Model reachability (status never contacts the model, by design):
 a minimal live run on the seat (all roles pinned to the smallest

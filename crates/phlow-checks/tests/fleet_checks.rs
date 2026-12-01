@@ -516,11 +516,17 @@ fn shader_gate_passes_with_matching_declaration() {
         return;
     }
     let tree = shader_fixture("sg-ok", SHADER_CLEAN);
-    tree.write("decl.json", "{\"programs\": {\"a.frag\": {}}}\n");
-    let decl = tree.path().join("decl.json").display().to_string();
+    // The canonical declaration (torogao-paramblocks/1) is consumed
+    // from the workspace tree, beside the shaders it describes.
+    tree.write(
+        "crates/torogao-render3d/shaders/paramblocks.json",
+        "{\"format\": \"torogao-paramblocks/1\", \"blocks\": [], \
+         \"programs\": [{\"source\": \"a.frag\", \"stage\": \"fragment\", \
+         \"blocks\": []}]}\n",
+    );
     let Some(output) = run_script(
         "shader_gate.py",
-        &["--workspace", &tree.path_string(), "--declaration", &decl],
+        &["--workspace", &tree.path_string()],
         &[],
     ) else {
         return;
@@ -535,8 +541,9 @@ fn shader_gate_fails_closed_without_declaration() {
         eprintln!("SKIP: glslc is unavailable");
         return;
     }
-    // A clean compile alone is not a pass: with no declaration the
-    // parameter-block gate is NOT RUN and the check is unproven.
+    // A clean compile alone is not a pass: with no paramblocks.json
+    // in the workspace tree the parameter-block gate is NOT RUN and
+    // the check is unproven.
     let tree = shader_fixture("sg-nodecl", SHADER_CLEAN);
     let Some(output) = run_script(
         "shader_gate.py",
@@ -546,7 +553,7 @@ fn shader_gate_fails_closed_without_declaration() {
         return;
     };
     assert_eq!(exit_code(&output), 2, "{}", stdout_text(&output));
-    assert!(stdout_text(&output).contains("paramblock NOT-RUN"));
+    assert!(stdout_text(&output).contains("UNPROVEN declaration not found"));
 }
 
 #[test]
@@ -599,22 +606,86 @@ fn shader_gate_flags_paramblock_drift() {
         return;
     }
     let tree = shader_fixture("sg-drift", SHADER_UNIFORMS);
-    // The declaration names a member the shader does not carry:
-    // drift must exit 1 and name the member, never pass.
+    // The canonical declaration names a member the shader does not
+    // carry: drift must exit 1 and name the member, never pass.
     tree.write(
-        "decl.json",
-        "{\"programs\": {\"a.frag\": {\"Uniforms\": [\
-         {\"name\": \"tint\", \"type\": \"vec4\", \"offset\": 0}, \
-         {\"name\": \"ghost\", \"type\": \"vec4\", \"offset\": 16}]}}}\n",
+        "crates/torogao-render3d/shaders/paramblocks.json",
+        "{\"format\": \"torogao-paramblocks/1\", \
+         \"blocks\": [{\"name\": \"Uniforms\", \"kind\": \"ubo\", \
+         \"layout\": \"std140\", \"members\": [\
+         {\"name\": \"tint\", \"type\": \"vec4\"}, \
+         {\"name\": \"ghost\", \"type\": \"vec4\"}]}], \
+         \"programs\": [{\"source\": \"a.frag\", \"stage\": \"fragment\", \
+         \"blocks\": [{\"ref\": \"Uniforms\", \"set\": 0, \"binding\": 0}]}]}\n",
     );
-    let decl = tree.path().join("decl.json").display().to_string();
     let Some(output) = run_script(
         "shader_gate.py",
-        &["--workspace", &tree.path_string(), "--declaration", &decl],
+        &["--workspace", &tree.path_string()],
         &[],
     ) else {
         return;
     };
     assert_eq!(exit_code(&output), 1, "{}", stdout_text(&output));
     assert!(stdout_text(&output).contains("Uniforms.ghost"));
+}
+
+#[test]
+fn shader_gate_honours_prefix_depth() {
+    if !tool_on_path("glslc") || !tool_on_path("spirv-cross") {
+        eprintln!("SKIP: glslc or spirv-cross is unavailable");
+        return;
+    }
+    // The declaration's Uniforms block carries two members, but the
+    // program's expectation is a prefix of depth 1: the shader
+    // declaring only the first member is agreement, not drift.
+    let tree = shader_fixture("sg-prefix", SHADER_UNIFORMS);
+    tree.write(
+        "crates/torogao-render3d/shaders/paramblocks.json",
+        "{\"format\": \"torogao-paramblocks/1\", \
+         \"blocks\": [{\"name\": \"Uniforms\", \"kind\": \"ubo\", \
+         \"layout\": \"std140\", \"members\": [\
+         {\"name\": \"tint\", \"type\": \"vec4\"}, \
+         {\"name\": \"ghost\", \"type\": \"vec4\"}]}], \
+         \"programs\": [{\"source\": \"a.frag\", \"stage\": \"fragment\", \
+         \"blocks\": [{\"ref\": \"Uniforms\", \"members\": 1}]}]}\n",
+    );
+    let Some(output) = run_script(
+        "shader_gate.py",
+        &["--workspace", &tree.path_string()],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(exit_code(&output), 0, "{}", stdout_text(&output));
+    assert!(stdout_text(&output).contains("shader_gate: PASS"));
+}
+
+#[test]
+fn shader_gate_ignores_pending_section() {
+    if !tool_on_path("glslc") || !tool_on_path("spirv-cross") {
+        eprintln!("SKIP: glslc or spirv-cross is unavailable");
+        return;
+    }
+    // The declaration's `pending` section (conventions of lanes
+    // that have not landed) is never gated: bogus content there
+    // must not change the verdict.
+    let tree = shader_fixture("sg-pending", SHADER_CLEAN);
+    tree.write(
+        "crates/torogao-render3d/shaders/paramblocks.json",
+        "{\"format\": \"torogao-paramblocks/1\", \"blocks\": [], \
+         \"programs\": [{\"source\": \"a.frag\", \"stage\": \"fragment\", \
+         \"blocks\": []}], \
+         \"pending\": [{\"id\": \"v9-bogus\", \"blocks\": [\
+         {\"name\": \"Nope\", \"members\": [\
+         {\"name\": \"ghost\", \"type\": \"vec4\"}]}]}]}\n",
+    );
+    let Some(output) = run_script(
+        "shader_gate.py",
+        &["--workspace", &tree.path_string()],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(exit_code(&output), 0, "{}", stdout_text(&output));
+    assert!(stdout_text(&output).contains("shader_gate: PASS"));
 }
