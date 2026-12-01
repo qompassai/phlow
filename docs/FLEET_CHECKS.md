@@ -71,6 +71,39 @@ exit 0, measured 2026-11-14), so a PATH-first check could pass on
 the wrong toolchain. Automatic installs are disabled: a pin that is
 not installed fails, never downloads.
 
+### `shader_gate` — kind `check` (added 2026-12-01)
+
+```
+python3 tools/fleet-checks/shader_gate.py \
+  --workspace <ws> \
+  --declaration ~/.config/phlow/declarations/torogao-render3d-params.json
+```
+
+The torogao seat's fourth check (shader-tooling walk Item 5, plan
+§6): one admission check running two shader gates. (a) Build-truth
+compile: the program list is read from the workspace's own
+`crates/torogao-render3d/build.rs` and each program is compiled
+with the exact argv the build uses (`glslc -fshader-stage=<stage>
+-I<shader_dir> -o <out> <src>`); a compile failure is a defect,
+exit 1, with the compiler's diagnostic. (b) Parameter-block
+reflection diff: each compiled program is reflected with
+`spirv-cross --reflect` and its uniform / push-constant blocks
+(member name, type, offset) are diffed against the declared
+parameter block; any drift in either direction is a defect,
+exit 1, naming the member. The declaration is an operator-side
+artefact (outside the workspace, like the freeze record, so the
+measured tree cannot rewrite its own contract): the seat's copy
+is the interim `torogao-render3d-params/0-interim` declaration,
+generated from reflection of the seat shader set and cross-checked
+against the GLSL source member names, to be superseded by the
+shader programme's declaration file (walk Items 2+3) when it
+lands. With no declaration supplied, part (b) is NOT RUN and the
+check fails closed at exit 2 — a clean compile alone is never a
+pass. SSBO blocks are out of scope (runtime arrays, not
+host-filled parameter blocks), and the theodolite-diagnostics
+component named in plan §6 stays with the bridge routes (the
+commissioning brief scoped this check to (a) + (b)).
+
 ### `tree_freeze` — kind `check`
 
 ```
@@ -116,6 +149,13 @@ gate on three recorded cases.
 Seat status (PH-10's gate), from `phlow -c torogao.toml --trusted
 status`: `"trusted": true`, checks = the three named checks above
 (all required), workspace = the seat worktree, models = the trio.
+A fourth required check, `shader_gate`, was admitted to the same
+operator config 2026-12-01; its gate evidence is recorded in the
+shader-tooling walk's Item 5 build record (clean seat exit 0,
+planted GLSL error exit 1, planted parameter rename exit 1 naming
+the member, removed declaration exit 2 — all through
+`phlow check --name shader_gate`, with the seat restored
+byte-identical and `tree_freeze` still green afterwards).
 The same command without `--trusted` reports `"trusted": false`.
 Model reachability (status never contacts the model, by design):
 a minimal live run on the seat (all roles pinned to the smallest

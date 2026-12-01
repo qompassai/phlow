@@ -488,3 +488,133 @@ fn theodolite_zero_rust_target_requires_producer() {
     assert_eq!(exit_code(&output), 2, "{}", stdout_text(&output));
     assert!(stdout_text(&output).contains("producer precondition unmet"));
 }
+// ----------------------------------------------------------------
+// shader_gate: build-truth compile + parameter-block reflection.
+// ----------------------------------------------------------------
+
+/// A minimal render3d-shaped fixture: one crate whose build.rs
+/// compiles one fragment shader with the build's own argv shape.
+fn shader_fixture(tag: &str, shader_body: &str) -> TempTree {
+    let tree = TempTree::new(tag);
+    tree.write(
+        "crates/torogao-render3d/build.rs",
+        "fn main() {\n    compile(&shader_dir, &out_dir, \"a.frag\", \"fragment\");\n}\n",
+    );
+    tree.write("crates/torogao-render3d/shaders/a.frag", shader_body);
+    tree
+}
+
+const SHADER_CLEAN: &str = "#version 460\nvoid main() {}\n";
+const SHADER_UNIFORMS: &str = "#version 460\nlayout(std140, set = 0, binding = 0) \
+    uniform Uniforms { vec4 tint; } u;\nlayout(location = 0) out vec4 o;\n\
+    void main() { o = u.tint; }\n";
+
+#[test]
+fn shader_gate_passes_with_matching_declaration() {
+    if !tool_on_path("glslc") || !tool_on_path("spirv-cross") {
+        eprintln!("SKIP: glslc or spirv-cross is unavailable");
+        return;
+    }
+    let tree = shader_fixture("sg-ok", SHADER_CLEAN);
+    tree.write("decl.json", "{\"programs\": {\"a.frag\": {}}}\n");
+    let decl = tree.path().join("decl.json").display().to_string();
+    let Some(output) = run_script(
+        "shader_gate.py",
+        &["--workspace", &tree.path_string(), "--declaration", &decl],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(exit_code(&output), 0, "{}", stdout_text(&output));
+    assert!(stdout_text(&output).contains("shader_gate: PASS"));
+}
+
+#[test]
+fn shader_gate_fails_closed_without_declaration() {
+    if !tool_on_path("glslc") {
+        eprintln!("SKIP: glslc is unavailable");
+        return;
+    }
+    // A clean compile alone is not a pass: with no declaration the
+    // parameter-block gate is NOT RUN and the check is unproven.
+    let tree = shader_fixture("sg-nodecl", SHADER_CLEAN);
+    let Some(output) = run_script(
+        "shader_gate.py",
+        &["--workspace", &tree.path_string()],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(exit_code(&output), 2, "{}", stdout_text(&output));
+    assert!(stdout_text(&output).contains("paramblock NOT-RUN"));
+}
+
+#[test]
+fn shader_gate_rejects_missing_workspace() {
+    let Some(output) = run_script(
+        "shader_gate.py",
+        &["--workspace", "/nonexistent-phlow-fleet-workspace"],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(exit_code(&output), 2, "{}", stdout_text(&output));
+}
+
+#[test]
+fn shader_gate_rejects_workspace_without_build_rs() {
+    let tree = TempTree::new("sg-nobuild");
+    let Some(output) = run_script(
+        "shader_gate.py",
+        &["--workspace", &tree.path_string()],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(exit_code(&output), 2, "{}", stdout_text(&output));
+}
+
+#[test]
+fn shader_gate_flags_compile_error() {
+    if !tool_on_path("glslc") {
+        eprintln!("SKIP: glslc is unavailable");
+        return;
+    }
+    let tree = shader_fixture("sg-badglsl", "#version 460\nthis is not glsl;\n");
+    let Some(output) = run_script(
+        "shader_gate.py",
+        &["--workspace", &tree.path_string()],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(exit_code(&output), 1, "{}", stdout_text(&output));
+    assert!(stdout_text(&output).contains("FAIL compile a.frag"));
+}
+
+#[test]
+fn shader_gate_flags_paramblock_drift() {
+    if !tool_on_path("glslc") || !tool_on_path("spirv-cross") {
+        eprintln!("SKIP: glslc or spirv-cross is unavailable");
+        return;
+    }
+    let tree = shader_fixture("sg-drift", SHADER_UNIFORMS);
+    // The declaration names a member the shader does not carry:
+    // drift must exit 1 and name the member, never pass.
+    tree.write(
+        "decl.json",
+        "{\"programs\": {\"a.frag\": {\"Uniforms\": [\
+         {\"name\": \"tint\", \"type\": \"vec4\", \"offset\": 0}, \
+         {\"name\": \"ghost\", \"type\": \"vec4\", \"offset\": 16}]}}}\n",
+    );
+    let decl = tree.path().join("decl.json").display().to_string();
+    let Some(output) = run_script(
+        "shader_gate.py",
+        &["--workspace", &tree.path_string(), "--declaration", &decl],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(exit_code(&output), 1, "{}", stdout_text(&output));
+    assert!(stdout_text(&output).contains("Uniforms.ghost"));
+}
