@@ -14,8 +14,11 @@
 //! custom-transport rule) whose url carries the stdio command
 //! under that binding's own semantics; no core A2A binding is
 //! claimed, and the invocation facts ride in the extension
-//! params. `stateTransitionHistory` was removed in A2A v1.0 and
-//! must never appear.
+//! params. The binary's second face — A2A over loopback HTTP,
+//! behind the operator-approval gate — is described in the card's
+//! description and the extension params' `a2a` entry, not declared
+//! as a second interface. `stateTransitionHistory` was removed in
+//! A2A v1.0 and must never appear.
 
 use std::path::PathBuf;
 
@@ -59,7 +62,7 @@ fn card_and_server_json_agree_on_the_join_keys() {
 }
 
 #[test]
-fn card_declares_no_a2a_endpoint_and_carries_invocation() {
+fn card_declares_one_fleet_interface_and_carries_invocation() {
     let card = read_json(".well-known/agent-card.json");
     let interfaces = card["supportedInterfaces"].as_array().expect("interfaces");
     assert_eq!(interfaces.len(), 1, "exactly one declared interface");
@@ -71,6 +74,30 @@ fn card_declares_no_a2a_endpoint_and_carries_invocation() {
     assert!(
         card["capabilities"].get("stateTransitionHistory").is_none(),
         "stateTransitionHistory was removed in A2A v1.0"
+    );
+    let description = card["description"].as_str().expect("description");
+    assert!(
+        !description.contains("does not expose an A2A endpoint"),
+        "the pre-A2A-face claim is struck"
+    );
+    assert!(
+        description.contains("a2a-serve"),
+        "the description names the A2A face's activation"
+    );
+    assert!(
+        description.contains("TASK_STATE_INPUT_REQUIRED"),
+        "the description names the operator-approval waiting state"
+    );
+    let a2a = &card["capabilities"]["extensions"][0]["params"]["a2a"];
+    assert_eq!(a2a["protocolBinding"], "JSONRPC");
+    assert_eq!(a2a["protocolVersion"], "1.0");
+    assert_eq!(a2a["transport"], "http-loopback");
+    assert!(
+        a2a["approvalGate"]
+            .as_str()
+            .expect("approvalGate")
+            .contains("TASK_STATE_INPUT_REQUIRED"),
+        "the a2a params name the approval gate's waiting state"
     );
     let invocation = &card["capabilities"]["extensions"][0]["params"]["invocation"];
     assert_eq!(invocation["transport"], "stdio");

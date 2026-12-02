@@ -23,6 +23,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod a2a;
 mod cli;
 mod signal;
 mod wiring;
@@ -115,12 +116,20 @@ fn reject_bare_double_dash() {
 /// `--json` asserts machine output, and the TUI is interactive-only,
 /// so asking for both is a usage error, never a silent human dump.
 fn reject_json_for_interactive(cli: &Cli) -> Result<(), String> {
-    if cli.json && matches!(cli.command, Some(Commands::Tui) | None) {
-        return Err(
-            "--json requires machine output; the tui command is interactive-only".to_string(),
-        );
+    if !cli.json {
+        return Ok(());
     }
-    Ok(())
+    let interactive = match &cli.command {
+        Some(Commands::Tui) | None => Some("the tui command"),
+        Some(Commands::A2aServe { .. }) => Some("the a2a-serve command"),
+        _ => None,
+    };
+    match interactive {
+        Some(what) => Err(format!(
+            "--json requires machine output; {what} is interactive-only"
+        )),
+        None => Ok(()),
+    }
 }
 
 fn dispatch(cli: &Cli) -> Result<i32, String> {
@@ -194,6 +203,7 @@ fn dispatch(cli: &Cli) -> Result<i32, String> {
 
     match &cli.command {
         Some(Commands::Serve) => serve(runtime),
+        Some(Commands::A2aServe { a2a_port }) => a2a::serve_a2a(runtime, *a2a_port),
         Some(Commands::Run { task }) => {
             let result = runtime.run(&task.join(" "));
             finish_report(runtime, &result)

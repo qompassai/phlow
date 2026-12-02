@@ -102,6 +102,12 @@ pub enum Commands {
         #[arg(long = "name")]
         check_name: Option<String>,
     },
+    /// Serve the A2A (Agent2Agent) face over loopback HTTP.
+    A2aServe {
+        /// Port for the A2A face (1..=65535); overrides PHLOW_A2A_PORT.
+        #[arg(long = "a2a-port")]
+        a2a_port: Option<u16>,
+    },
     /// Show local capabilities without model calls.
     Status,
     /// Interactive terminal frontend.

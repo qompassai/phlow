@@ -2,8 +2,17 @@
   "capabilities": {
     "extensions": [
       {
-        "description": "This agent's interface is MCP over stdio, not A2A. The card is a capability manifest and discovery record, not an A2A endpoint declaration; no A2A endpoint exists for this agent. The params carry the invocation facts a client config generator needs to wire this server from the card alone.",
+        "description": "This agent's declared interface is MCP over stdio. The params carry the invocation facts a client config generator needs to wire this server from the card alone, plus the activation facts for the binary's A2A face (a2a-serve, JSONRPC), whose served card lives at its own /.well-known/agent-card.json.",
         "params": {
+          "a2a": {
+            "activation": "PHLOW_A2A_PORT or --a2a-port with the a2a-serve subcommand",
+            "approvalGate": "operator approval at the serving terminal; unapproved tasks wait in TASK_STATE_INPUT_REQUIRED",
+            "cardPath": "/.well-known/agent-card.json",
+            "protocolBinding": "JSONRPC",
+            "protocolVersion": "1.0",
+            "skills": 1,
+            "transport": "http-loopback"
+          },
           "implementation": "rmcp",
           "interface": "mcp",
           "invocation": {
@@ -29,7 +38,7 @@
   "defaultOutputModes": [
     "application/json"
   ],
-  "description": "MCP server for the phlow agent runtime: bounded planner-coder-reviewer agent workflows under one shared safe runtime for CLI, TUI, and MCP, with operator-approved checks and a joint-attention coordination board for concurrent agents. This card is a discovery record and capability manifest for catalogues, registries, and client-config generators; the MCP server does not expose an A2A endpoint.",
+  "description": "MCP server for the phlow agent runtime: bounded planner-coder-reviewer agent workflows under one shared safe runtime for CLI, TUI, and MCP, with operator-approved checks and a joint-attention coordination board for concurrent agents. The MCP face (stdio, the declared interface) is the primary surface. The same binary also serves an A2A face (phlow a2a-serve, activated by PHLOW_A2A_PORT or --a2a-port, off otherwise) where an inbound task runs the same bounded workflow only after operator approval at the serving terminal; unapproved tasks wait in the A2A input-required state (TASK_STATE_INPUT_REQUIRED). This card is a discovery record and capability manifest for catalogues, registries, and client-config generators.",
   "documentationUrl": "https://github.com/qompassai/phlow",
   "name": "Phlow MCP Server",
   "provider": {

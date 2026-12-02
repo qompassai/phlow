@@ -1781,6 +1781,7 @@ name = "phlow-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "phlow-a2a",
  "phlow-config",
  "phlow-editor",
  "phlow-mcp",
