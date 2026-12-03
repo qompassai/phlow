@@ -47,8 +47,12 @@ pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 /// `serverInfo.name` is `"flow"` for compatibility with existing
 /// clients, even though the repository is now named `phlow`.
 pub const SERVER_NAME: &str = "flow";
-/// Server version reported in `serverInfo`.
-pub const SERVER_VERSION: &str = "1.0.0";
+/// Server version reported in `serverInfo`. Single-sourced from
+/// the crate version (named delta, 2026-12-02): the literal "1.0.0"
+/// predated the dev-register correction that set the crate to the
+/// 0.1.x line, leaving the wire version incoherent with
+/// server.json / the agent card / crates.io.
+pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Instructions reported on discover.
 pub const INSTRUCTIONS: &str = "Trusted workspace named checks only. Missing checks never verify.";
 

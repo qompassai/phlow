@@ -5,6 +5,26 @@ All notable changes to phlow are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-02
+
+### Fixed
+
+- phlow-mcp: the wire `serverInfo.version` is now single-sourced from
+  the crate version (`env!("CARGO_PKG_VERSION")`). The previous
+  literal `"1.0.0"` predated the 2026-12-01 dev-register correction
+  (crate 1.1.2 -> 0.1.2) and left the version the MCP server reports
+  incoherent with server.json, the agent card, and crates.io.
+  server.json (both entries) and the agent card move 0.1.2 -> 0.1.3
+  with the crate; dependent pins (cli, gauntlet, runtime, tools)
+  re-pointed.
+
+### Added
+
+- A2A server face (landed in the 0.1.2 tree at ba1ef24, recorded
+  here): `phlow a2a-serve [--a2a-port N]` serves phlow-a2a over
+  loopback HTTP behind the same operator-approval gate as the MCP
+  face; the agent card now describes both faces.
+
 ## [1.1.2] - 2026-11-27
 
 ### Fixed
