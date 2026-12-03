@@ -313,6 +313,374 @@ pub fn validate_batch(rows: usize, vocab: usize, logits_len: usize) -> Result<()
     Ok(())
 }
 
+// --- Serving (ABI v3) -------------------------------------------------------
+
+/// Draw-index base for the speculative residual stream: position
+/// `i`'s residual uniform is `sample_uniform(seed, row, BASE + i)`.
+/// Mirrors the kernel's `SPEC_RESIDUAL_DRAW_BASE`.
+pub const SPEC_RESIDUAL_DRAW_BASE: u32 = 4_096;
+/// Draw index of the speculative bonus-token uniform. Mirrors the
+/// kernel's `SPEC_BONUS_DRAW`.
+pub const SPEC_BONUS_DRAW: u32 = 8_192;
+
+/// The outcome of serving-sampling one row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServeOutcome {
+    /// The sampled token id.
+    pub token: i32,
+    /// Candidate-set size used (as in [`SampleOutcome`]).
+    pub candidate_count: usize,
+    /// Candidate token ids in sampling order (empty on the CDF path).
+    pub candidates: Vec<i32>,
+    /// Log-probability of the chosen token under the row's
+    /// temperature-scaled distribution (unscaled row when greedy),
+    /// f64-accumulated and rounded to f32 once.
+    pub logprob: f32,
+}
+
+/// Reference serving sample for a whole batch: row `r` is sampled
+/// under `params[r]` (per-row temperature / top-k / top-p / seed /
+/// draw), mirroring the `phlow_serve_sample` kernel. The token walk
+/// is the trainer sampling walk exactly; the logprob is computed
+/// from the scaled row's f64 log-sum-exp.
+#[must_use]
+pub fn serve_sample_batch(
+    logits: &[f32],
+    rows: usize,
+    vocab: usize,
+    params: &[SampleParams],
+) -> Vec<ServeOutcome> {
+    let mut out = Vec::with_capacity(rows);
+    for row in 0..rows {
+        let slice = &logits[row * vocab..(row + 1) * vocab];
+        let row_params = params[row];
+        let u = sample_uniform(row_params.seed, row, row_params.draw_index);
+        let sampled = sample_row_with_uniform(slice, &row_params, u);
+        let scale = if row_params.temperature == 0.0 {
+            1.0_f64
+        } else {
+            f64::from(row_params.temperature)
+        };
+        let scaled: Vec<f64> = slice.iter().map(|v| f64::from(*v) / scale).collect();
+        let logprob = (scaled[sampled.token as usize] - logsumexp_f64(&scaled)) as f32;
+        out.push(ServeOutcome {
+            token: sampled.token,
+            candidate_count: sampled.candidate_count,
+            candidates: sampled.candidates,
+            logprob,
+        });
+    }
+    out
+}
+
+/// Log-sum-exp of an f64 slice (the scaled-row companion of
+/// [`logsumexp`], which works on f32 rows).
+fn logsumexp_f64(row: &[f64]) -> f64 {
+    let max = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let sum: f64 = row.iter().map(|value| (value - max).exp()).sum();
+    max + sum.ln()
+}
+
+/// Softmax probabilities of one f32 row, computed in f64.
+fn softmax_f64(row: &[f32]) -> Vec<f64> {
+    let lse = logsumexp(row);
+    row.iter()
+        .map(|value| (f64::from(*value) - lse).exp())
+        .collect()
+}
+
+/// The outcome of speculative verification for one row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpecOutcome {
+    /// Output tokens, length `draft_len + 1`: accepted draft tokens,
+    /// then the residual (kind 0) or bonus (kind 1) token, then -1
+    /// padding.
+    pub tokens: Vec<i32>,
+    /// Number of draft tokens accepted.
+    pub accepted: usize,
+    /// 0 = ended by a rejection + residual draw; 1 = all accepted +
+    /// bonus draw.
+    pub kind: i32,
+    /// Position of the first rejection, or -1 when none.
+    pub first_reject: i32,
+}
+
+/// Reference speculative verification for one row, mirroring the
+/// `phlow_spec_verify` kernel statement-for-statement in f64.
+///
+/// `target` holds `draft_len + 1` logit rows (the last is the bonus
+/// distribution), `draft` holds `draft_len`, and `draft_tokens` the
+/// drafted token per position. Accept position `i` iff
+/// `u_i < min(1, p_i / q_i)` with `u_i` the (seed, row, i) uniform;
+/// on the first rejection draw the replacement from
+/// `norm(max(0, p - q))` with the (seed, row, RESIDUAL_BASE + i)
+/// uniform; on full acceptance draw the bonus token from the target
+/// distribution at position `draft_len` with the (seed, row,
+/// BONUS_DRAW) uniform.
+#[must_use]
+pub fn spec_verify_row(
+    target: &[f32],
+    draft: &[f32],
+    vocab: usize,
+    draft_tokens: &[i32],
+    seed: u64,
+    row: usize,
+) -> SpecOutcome {
+    let draft_len = draft_tokens.len();
+    let mut tokens = vec![-1_i32; draft_len + 1];
+    let mut accepted = 0_usize;
+    let mut kind = 1_i32;
+    let mut first_reject = -1_i32;
+    let mut rejected = false;
+    for i in 0..draft_len {
+        let t_row = &target[i * vocab..(i + 1) * vocab];
+        let d_row = &draft[i * vocab..(i + 1) * vocab];
+        let p_dist = softmax_f64(t_row);
+        let q_dist = softmax_f64(d_row);
+        let token = draft_tokens[i] as usize;
+        let (p, q) = (p_dist[token], q_dist[token]);
+        let ratio = if q > 0.0 {
+            (p / q).min(1.0)
+        } else if p == 0.0 {
+            0.0
+        } else {
+            1.0
+        };
+        let u = f64::from(sample_uniform(seed, row, i as u32));
+        if u < ratio {
+            tokens[accepted] = draft_tokens[i];
+            accepted += 1;
+        } else {
+            rejected = true;
+            kind = 0;
+            first_reject = i as i32;
+            let residual: Vec<f64> = p_dist
+                .iter()
+                .zip(q_dist.iter())
+                .map(|(p_j, q_j)| (p_j - q_j).max(0.0))
+                .collect();
+            let total: f64 = residual.iter().sum();
+            let u_r = f64::from(sample_uniform(
+                seed,
+                row,
+                SPEC_RESIDUAL_DRAW_BASE + i as u32,
+            ));
+            tokens[accepted] = cdf_pick(&residual, total, u_r);
+            break;
+        }
+    }
+    if !rejected {
+        let b_row = &target[draft_len * vocab..(draft_len + 1) * vocab];
+        let dist = softmax_f64(b_row);
+        let total: f64 = dist.iter().sum();
+        let u_b = f64::from(sample_uniform(seed, row, SPEC_BONUS_DRAW));
+        tokens[draft_len] = cdf_pick(&dist, total, u_b);
+    }
+    SpecOutcome {
+        tokens,
+        accepted,
+        kind,
+        first_reject,
+    }
+}
+
+/// Reference speculative verification for a batch of rows.
+#[must_use]
+pub fn spec_verify_batch(
+    target: &[f32],
+    draft: &[f32],
+    rows: usize,
+    vocab: usize,
+    draft_len: usize,
+    draft_tokens: &[i32],
+    seed: u64,
+) -> Vec<SpecOutcome> {
+    let mut out = Vec::with_capacity(rows);
+    for row in 0..rows {
+        let t = &target[row * (draft_len + 1) * vocab..(row + 1) * (draft_len + 1) * vocab];
+        let d = &draft[row * draft_len * vocab..(row + 1) * draft_len * vocab];
+        let toks = &draft_tokens[row * draft_len..(row + 1) * draft_len];
+        out.push(spec_verify_row(t, d, vocab, toks, seed, row));
+    }
+    out
+}
+
+/// Pick from a non-negative mass vector: first index whose cumulative
+/// mass exceeds `u * total` (the reference CDF walk's rule, shared by
+/// the residual and bonus draws); the last index when none does.
+fn cdf_pick(masses: &[f64], total: f64, u: f64) -> i32 {
+    let target = u * total;
+    let mut acc = 0.0_f64;
+    let mut chosen = masses.len() - 1;
+    for (index, mass) in masses.iter().enumerate() {
+        acc += mass;
+        if acc > target {
+            chosen = index;
+            break;
+        }
+    }
+    chosen as i32
+}
+
+/// Validate a speculative-verification batch shape against the
+/// shared bounds (mirrors the kernel export's checks).
+pub fn validate_spec_batch(
+    target_len: usize,
+    draft_len_elements: usize,
+    rows: usize,
+    vocab: usize,
+    draft_len: usize,
+    draft_tokens: &[i32],
+) -> Result<(), String> {
+    if rows == 0 || rows > crate::SAMPLE_ROWS_PER_LAUNCH_MAX as usize {
+        return Err(format!(
+            "rows = {rows} outside 1..={}",
+            crate::SAMPLE_ROWS_PER_LAUNCH_MAX
+        ));
+    }
+    if vocab == 0 || vocab > VOCAB_SIZE_MAX as usize {
+        return Err(format!("vocab = {vocab} outside 1..={VOCAB_SIZE_MAX}"));
+    }
+    if draft_len == 0 || draft_len > crate::SPEC_DRAFT_TOKENS_MAX as usize {
+        return Err(format!(
+            "draft_len = {draft_len} outside 1..={}",
+            crate::SPEC_DRAFT_TOKENS_MAX
+        ));
+    }
+    let t_elements = rows
+        .checked_mul(draft_len + 1)
+        .and_then(|n| n.checked_mul(vocab))
+        .ok_or("speculative shape overflows")?;
+    if t_elements > crate::LOGITS_ELEMENTS_MAX as usize {
+        return Err(format!(
+            "rows * (draft_len + 1) * vocab = {t_elements} exceeds {}",
+            crate::LOGITS_ELEMENTS_MAX
+        ));
+    }
+    if target_len != t_elements {
+        return Err(format!(
+            "target length {target_len} != rows * (draft_len + 1) * vocab = {t_elements}"
+        ));
+    }
+    let d_elements = rows
+        .checked_mul(draft_len)
+        .and_then(|n| n.checked_mul(vocab))
+        .ok_or("speculative shape overflows")?;
+    if draft_len_elements != d_elements {
+        return Err(format!(
+            "draft length {draft_len_elements} != rows * draft_len * vocab = {d_elements}"
+        ));
+    }
+    if draft_tokens.len() != rows * draft_len {
+        return Err(format!(
+            "draft_tokens length {} != rows * draft_len = {}",
+            draft_tokens.len(),
+            rows * draft_len
+        ));
+    }
+    for (index, token) in draft_tokens.iter().enumerate() {
+        if *token < 0 || *token as usize >= vocab {
+            return Err(format!(
+                "draft_tokens[{index}] = {token} outside 0..{vocab}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod serving_tests {
+    use super::*;
+
+    fn row_params(temperature: f32, top_k: u32, top_p: f32, draw_index: u32) -> SampleParams {
+        SampleParams {
+            temperature,
+            top_k,
+            top_p,
+            seed: 99,
+            draw_index,
+        }
+    }
+
+    #[test]
+    fn serve_greedy_logprob_matches_hand_value() {
+        // Row [1, 3, 3, 2]: greedy token 1; logprob = 3 - logsumexp.
+        let logits = vec![1.0_f32, 3.0, 3.0, 2.0];
+        let params = vec![row_params(0.0, 0, 1.0, 0)];
+        let out = serve_sample_batch(&logits, 1, 4, &params);
+        assert_eq!(out[0].token, 1);
+        let lse = (1.0_f64.exp() + 2.0 * 3.0_f64.exp() + 2.0_f64.exp()).ln();
+        assert!((f64::from(out[0].logprob) - (3.0 - lse)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn serve_per_row_params_diverge() {
+        // Same logits, two rows: greedy row must take the argmax;
+        // a hot unrestricted row takes its own seeded draw, and the
+        // two rows' logprobs are computed under different scales.
+        let logits = vec![2.0_f32, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0];
+        let params = vec![row_params(0.0, 0, 1.0, 0), row_params(2.0, 0, 1.0, 0)];
+        let out = serve_sample_batch(&logits, 2, 4, &params);
+        assert_eq!(out[0].token, 0);
+        assert!(
+            out[1].logprob < out[0].logprob,
+            "hotter row, flatter logprob"
+        );
+    }
+
+    #[test]
+    fn spec_identical_distributions_accept_all() {
+        // Draft == target: every ratio is 1, so all draft tokens
+        // accept and a bonus token is drawn (kind 1).
+        let vocab = 8_usize;
+        let draft_len = 3_usize;
+        let mut target = Vec::new();
+        let mut draft = Vec::new();
+        for pos in 0..=draft_len {
+            let row: Vec<f32> = (0..vocab)
+                .map(|j| ((j + pos) as f32 * 0.7).sin() * 2.0)
+                .collect();
+            target.extend_from_slice(&row);
+            if pos < draft_len {
+                draft.extend_from_slice(&row);
+            }
+        }
+        let out = spec_verify_row(&target, &draft, vocab, &[1, 2, 3], 42, 0);
+        assert_eq!(out.accepted, 3);
+        assert_eq!(out.kind, 1);
+        assert_eq!(out.first_reject, -1);
+        assert_eq!(out.tokens[..3], [1, 2, 3]);
+        assert!(out.tokens[3] >= 0);
+    }
+
+    #[test]
+    fn spec_disjoint_draft_rejects_at_zero() {
+        // Draft puts all mass on token 0, target puts ~none there:
+        // position 0 rejects for any uniform above ~0, and the
+        // residual draw lands on a target-favoured token.
+        let vocab = 4_usize;
+        let target = vec![
+            0.0_f32, 0.0, 10.0, 0.0, // position 0 target
+            0.0, 0.0, 10.0, 0.0, // bonus row (unused on reject)
+        ];
+        let draft = vec![10.0_f32, 0.0, 0.0, 0.0];
+        let out = spec_verify_row(&target, &draft, vocab, &[0], 7, 0);
+        assert_eq!(out.accepted, 0);
+        assert_eq!(out.kind, 0);
+        assert_eq!(out.first_reject, 0);
+        assert_eq!(out.tokens[0], 2, "residual draw favours the target peak");
+        assert_eq!(out.tokens[1], -1);
+    }
+
+    #[test]
+    fn spec_validate_rejects_bad_token() {
+        let err = validate_spec_batch(8, 4, 1, 4, 1, &[4]);
+        assert!(err.is_err(), "token == vocab must refuse");
+        assert!(validate_spec_batch(8, 4, 1, 4, 1, &[3]).is_ok());
+        assert!(validate_spec_batch(8, 4, 1, 4, 0, &[]).is_err());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

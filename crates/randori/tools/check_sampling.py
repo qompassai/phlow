@@ -1,4 +1,4 @@
-"""Parity + determinism checks for the Mojo sampling kernel (ABI v2).
+"""Parity + determinism checks for the Mojo sampling kernel (ABI v3).
 
 Runs under any Python with numpy + torch (the sidecar venv). Loads
 the built libphlow_scoring shared library with ctypes — the same
@@ -277,8 +277,8 @@ def main() -> int:
     parser.add_argument("--out-dir", required=True, type=Path)
     args = parser.parse_args()
     lib = load_lib(args.lib)
-    if lib.phlow_scoring_version() != 2:
-        raise CheckError("ABI version is not 2")
+    if lib.phlow_scoring_version() != 3:
+        raise CheckError("ABI version is not 3")
     bench = read_batch(args.out_dir / "bench_logits.bin")
     group0 = read_first_block(args.out_dir / "logits_group.bin")
     check_greedy(lib, bench[:16], "bench batch")

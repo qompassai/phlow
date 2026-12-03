@@ -29,7 +29,7 @@ use randori::reference::{self, SampleParams};
 #[test]
 fn v_version_is_two() {
     let _gpu = gpu_guard();
-    assert_eq!(ffi::scoring_version(), 2);
+    assert_eq!(ffi::scoring_version(), 3);
 }
 
 #[test]

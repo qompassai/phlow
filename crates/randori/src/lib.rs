@@ -10,6 +10,17 @@
 //! temperature / top-k / top-p with a seeded SplitMix64 stream, so a
 //! receipt carrying (seed, draw) reproduces a run exactly).
 //!
+//! Since ABI v3 the kernel set also serves: `phlow_serve_sample`
+//! (fused per-row temperature/top-k/top-p sampling with chosen-token
+//! logprobs) and `phlow_spec_verify` (speculative-decoding
+//! verification — exact accept/reject against this crate's f64
+//! reference, residual resampling on first rejection, bonus token on
+//! full acceptance), dispatched through [`backend::serve_sample`] /
+//! [`backend::spec_verify`] under the same GPU-residency and
+//! fallback discipline as the scoring paths. Serving is a selectable
+//! backend surface only: phlow-trainlab's default (the PyTorch
+//! sidecar) is unchanged.
+//!
 //! It is deliberately **not** a trainer: no gradient step is taken
 //! here and no adapter is produced. The PyTorch sidecar remains the
 //! logits producer and the trainer of record (the trainer-backend
@@ -83,6 +94,10 @@ pub const SAMPLE_CANDIDATES_MAX: u32 = 2_048;
 pub const SAMPLE_ROWS_PER_LAUNCH_MAX: u32 = 4_096;
 /// Maximum draw index accepted by the sampling kernel.
 pub const SAMPLE_DRAW_INDEX_MAX: u32 = 1_000_000;
+
+/// Maximum draft tokens verified per row by the speculative
+/// verification kernel (ABI v3).
+pub const SPEC_DRAFT_TOKENS_MAX: u32 = 16;
 
 #[cfg(feature = "trainlab-contract")]
 pub mod backend;

@@ -43,9 +43,9 @@ use crate::scoring_receipt::{
 /// Backend identifier recorded in receipts.
 pub const BACKEND_ID: &str = "mojo";
 /// Kernel-implementation label recorded in receipts.
-pub const KERNEL_VERSION_LABEL: &str = "mojo-1.0/max-26.5 scoring ABI v2";
+pub const KERNEL_VERSION_LABEL: &str = "mojo-1.0/max-26.5 scoring ABI v3";
 /// The scoring ABI version this backend requires.
-pub const KERNEL_ABI_VERSION_REQUIRED: i32 = 2;
+pub const KERNEL_ABI_VERSION_REQUIRED: i32 = 3;
 
 /// Operator configuration for the backend dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -316,6 +316,121 @@ pub fn sample(
 ) -> Result<Dispatch<SampleBatch>, ScoringError> {
     let resolved = resolve(config)?;
     let value = sample_with(&resolved, logits, rows, vocab, params)?;
+    Ok(into_dispatch(resolved, value))
+}
+
+fn serve_with(
+    resolved: &Resolved,
+    logits: &[f32],
+    rows: usize,
+    vocab: usize,
+    params: &[SampleParams],
+) -> Result<crate::ffi::ServeBatch, ScoringError> {
+    match resolved {
+        Resolved::Mojo(_) => ffi::serve_sample(logits, rows, vocab, params),
+        Resolved::Reference(_) => {
+            let outcomes = reference::serve_sample_batch(logits, rows, vocab, params);
+            let cand_len = rows * crate::SAMPLE_CANDIDATES_MAX as usize;
+            let mut batch = crate::ffi::ServeBatch {
+                tokens: Vec::with_capacity(rows),
+                candidate_counts: Vec::with_capacity(rows),
+                logps: Vec::with_capacity(rows),
+                cand_idx: vec![0_i32; cand_len],
+                cand_val: vec![0.0_f32; cand_len],
+            };
+            for (row, outcome) in outcomes.iter().enumerate() {
+                batch.tokens.push(outcome.token);
+                batch.candidate_counts.push(outcome.candidate_count as i32);
+                batch.logps.push(outcome.logprob);
+                let base = row * crate::SAMPLE_CANDIDATES_MAX as usize;
+                for (slot, candidate) in outcome.candidates.iter().enumerate() {
+                    batch.cand_idx[base + slot] = *candidate;
+                    batch.cand_val[base + slot] = logits[row * vocab + *candidate as usize];
+                }
+            }
+            Ok(batch)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spec_with(
+    resolved: &Resolved,
+    target: &[f32],
+    draft: &[f32],
+    rows: usize,
+    vocab: usize,
+    draft_len: usize,
+    draft_tokens: &[i32],
+    seed: u64,
+) -> Result<crate::ffi::SpecBatch, ScoringError> {
+    match resolved {
+        Resolved::Mojo(_) => {
+            ffi::spec_verify(target, draft, rows, vocab, draft_len, draft_tokens, seed)
+        }
+        Resolved::Reference(_) => {
+            let outcomes = reference::spec_verify_batch(
+                target,
+                draft,
+                rows,
+                vocab,
+                draft_len,
+                draft_tokens,
+                seed,
+            );
+            let mut batch = crate::ffi::SpecBatch {
+                tokens: Vec::with_capacity(rows * (draft_len + 1)),
+                accepted: Vec::with_capacity(rows),
+                kinds: Vec::with_capacity(rows),
+                first_rejects: Vec::with_capacity(rows),
+            };
+            for outcome in outcomes {
+                batch.tokens.extend_from_slice(&outcome.tokens);
+                batch.accepted.push(outcome.accepted as i32);
+                batch.kinds.push(outcome.kind);
+                batch.first_rejects.push(outcome.first_reject);
+            }
+            Ok(batch)
+        }
+    }
+}
+
+/// Fused serving sample (per-row parameters) through the dispatch.
+pub fn serve_sample(
+    logits: &[f32],
+    rows: usize,
+    vocab: usize,
+    params: &[SampleParams],
+    config: &BackendConfig,
+) -> Result<Dispatch<crate::ffi::ServeBatch>, ScoringError> {
+    let resolved = resolve(config)?;
+    let value = serve_with(&resolved, logits, rows, vocab, params)?;
+    Ok(into_dispatch(resolved, value))
+}
+
+/// Speculative-decoding verification through the dispatch.
+#[allow(clippy::too_many_arguments)]
+pub fn spec_verify(
+    target: &[f32],
+    draft: &[f32],
+    rows: usize,
+    vocab: usize,
+    draft_len: usize,
+    draft_tokens: &[i32],
+    seed: u64,
+    config: &BackendConfig,
+) -> Result<Dispatch<crate::ffi::SpecBatch>, ScoringError> {
+    let resolved = resolve(config)?;
+    let value = spec_with(
+        &resolved,
+        target,
+        draft,
+        rows,
+        vocab,
+        draft_len,
+        draft_tokens,
+        seed,
+    )?;
     Ok(into_dispatch(resolved, value))
 }
 

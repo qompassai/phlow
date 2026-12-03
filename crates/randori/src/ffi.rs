@@ -491,3 +491,216 @@ mod tests {
         ));
     }
 }
+
+// --- Serving (ABI v3) -------------------------------------------------------
+
+unsafe extern "C" {
+    fn phlow_serve_sample(
+        logits: *const f32,
+        rows: i32,
+        vocab: i32,
+        temperatures: *const f32,
+        top_ks: *const i32,
+        top_ps: *const f32,
+        seeds: *const u64,
+        draw_indices: *const i32,
+        out_tokens: *mut i32,
+        out_counts: *mut i32,
+        out_logps: *mut f32,
+        cand_idx: *mut i32,
+        cand_val: *mut f32,
+    ) -> i32;
+    fn phlow_spec_verify(
+        target_logits: *const f32,
+        draft_logits: *const f32,
+        rows: i32,
+        vocab: i32,
+        draft_len: i32,
+        draft_tokens: *const i32,
+        seed: u64,
+        out_tokens: *mut i32,
+        out_accepted: *mut i32,
+        out_kinds: *mut i32,
+        out_first_rejects: *mut i32,
+    ) -> i32;
+}
+
+/// One serving batch's outputs, as written by the kernel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServeBatch {
+    /// Sampled token id per row.
+    pub tokens: Vec<i32>,
+    /// Candidate-set size used per row.
+    pub candidate_counts: Vec<i32>,
+    /// Chosen-token logprob per row (temperature-scaled row).
+    pub logps: Vec<f32>,
+    /// Candidate token ids (layout as in [`SampleBatch`]).
+    pub cand_idx: Vec<i32>,
+    /// Candidate logit values, aligned with `cand_idx`.
+    pub cand_val: Vec<f32>,
+}
+
+/// Fused serving sample: one token + logprob per row, with per-row
+/// parameters (`params.len() == rows`).
+///
+/// # Errors
+///
+/// [`ScoringError::InvalidShape`] on any bound or parameter
+/// violation (validated before FFI, and again in the kernel);
+/// [`ScoringError::KernelStatus`] on a non-zero kernel status.
+pub fn serve_sample(
+    logits: &[f32],
+    rows: usize,
+    vocab: usize,
+    params: &[SampleParams],
+) -> Result<ServeBatch, ScoringError> {
+    if params.len() != rows {
+        return Err(ScoringError::InvalidShape {
+            detail: format!("params length {} != rows = {rows}", params.len()),
+        });
+    }
+    for param in params {
+        crate::reference::validate_params(param)
+            .map_err(|detail| ScoringError::InvalidShape { detail })?;
+    }
+    crate::reference::validate_batch(rows, vocab, logits.len())
+        .map_err(|detail| ScoringError::InvalidShape { detail })?;
+    let temperatures: Vec<f32> = params.iter().map(|p| p.temperature).collect();
+    let top_ks: Vec<i32> = params.iter().map(|p| p.top_k as i32).collect();
+    let top_ps: Vec<f32> = params.iter().map(|p| p.top_p).collect();
+    let seeds: Vec<u64> = params.iter().map(|p| p.seed).collect();
+    let draws: Vec<i32> = params.iter().map(|p| p.draw_index as i32).collect();
+    let cand_len = rows * SAMPLE_CANDIDATES_MAX as usize;
+    let mut batch = ServeBatch {
+        tokens: vec![0_i32; rows],
+        candidate_counts: vec![0_i32; rows],
+        logps: vec![0.0_f32; rows],
+        cand_idx: vec![0_i32; cand_len],
+        cand_val: vec![0.0_f32; cand_len],
+    };
+    // SAFETY: shapes and params were just validated — every per-row
+    // array has exactly `rows` entries and the candidate buffers are
+    // exactly rows * SAMPLE_CANDIDATES_MAX; the kernel borrows the
+    // pointers for the call only, writing outputs solely on success.
+    let status = unsafe {
+        phlow_serve_sample(
+            logits.as_ptr(),
+            abi_i32(rows, "rows")?,
+            abi_i32(vocab, "vocab")?,
+            temperatures.as_ptr(),
+            top_ks.as_ptr(),
+            top_ps.as_ptr(),
+            seeds.as_ptr(),
+            draws.as_ptr(),
+            batch.tokens.as_mut_ptr(),
+            batch.candidate_counts.as_mut_ptr(),
+            batch.logps.as_mut_ptr(),
+            batch.cand_idx.as_mut_ptr(),
+            batch.cand_val.as_mut_ptr(),
+        )
+    };
+    map_status(status)?;
+    Ok(batch)
+}
+
+/// One speculative-verification batch's outputs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpecBatch {
+    /// Output tokens, row-major `rows * (draft_len + 1)` (-1 padded).
+    pub tokens: Vec<i32>,
+    /// Accepted draft-token count per row.
+    pub accepted: Vec<i32>,
+    /// Per-row kind: 0 = residual after rejection, 1 = bonus.
+    pub kinds: Vec<i32>,
+    /// First rejected position per row, or -1.
+    pub first_rejects: Vec<i32>,
+}
+
+/// Speculative-decoding verification over a batch (ABI v3).
+///
+/// # Errors
+///
+/// As [`serve_sample`].
+#[allow(clippy::too_many_arguments)]
+pub fn spec_verify(
+    target: &[f32],
+    draft: &[f32],
+    rows: usize,
+    vocab: usize,
+    draft_len: usize,
+    draft_tokens: &[i32],
+    seed: u64,
+) -> Result<SpecBatch, ScoringError> {
+    crate::reference::validate_spec_batch(
+        target.len(),
+        draft.len(),
+        rows,
+        vocab,
+        draft_len,
+        draft_tokens,
+    )
+    .map_err(|detail| ScoringError::InvalidShape { detail })?;
+    let mut batch = SpecBatch {
+        tokens: vec![0_i32; rows * (draft_len + 1)],
+        accepted: vec![0_i32; rows],
+        kinds: vec![0_i32; rows],
+        first_rejects: vec![0_i32; rows],
+    };
+    // SAFETY: shapes were just validated against the same bounds the
+    // kernel checks; output buffers are sized exactly from the
+    // validated shapes and the kernel writes them solely on success.
+    let status = unsafe {
+        phlow_spec_verify(
+            target.as_ptr(),
+            draft.as_ptr(),
+            abi_i32(rows, "rows")?,
+            abi_i32(vocab, "vocab")?,
+            abi_i32(draft_len, "draft_len")?,
+            draft_tokens.as_ptr(),
+            seed,
+            batch.tokens.as_mut_ptr(),
+            batch.accepted.as_mut_ptr(),
+            batch.kinds.as_mut_ptr(),
+            batch.first_rejects.as_mut_ptr(),
+        )
+    };
+    map_status(status)?;
+    Ok(batch)
+}
+
+#[cfg(test)]
+mod serving_tests {
+    use super::*;
+
+    fn params(temperature: f32) -> SampleParams {
+        SampleParams {
+            temperature,
+            top_k: 0,
+            top_p: 1.0,
+            seed: 5,
+            draw_index: 0,
+        }
+    }
+
+    #[test]
+    fn serve_rejects_param_count_mismatch() {
+        let logits = vec![0.0_f32; 8];
+        let err = serve_sample(&logits, 2, 4, &[params(1.0)]);
+        assert!(matches!(err, Err(ScoringError::InvalidShape { .. })));
+    }
+
+    #[test]
+    fn serve_rejects_nan_row_temperature() {
+        let logits = vec![0.0_f32; 8];
+        let err = serve_sample(&logits, 2, 4, &[params(1.0), params(f32::NAN)]);
+        assert!(matches!(err, Err(ScoringError::InvalidShape { .. })));
+    }
+
+    #[test]
+    fn spec_rejects_out_of_range_draft_token() {
+        let target = vec![0.0_f32; 8];
+        let draft = vec![0.0_f32; 4];
+        let err = spec_verify(&target, &draft, 1, 4, 1, &[4], 0);
+        assert!(matches!(err, Err(ScoringError::InvalidShape { .. })));
+    }
+}

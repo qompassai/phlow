@@ -16,6 +16,14 @@
 //!   present, are ignored) through the backend dispatch.
 //! - `sample-bench --batch <bin> --repeats <n> [sampling flags]` — time
 //!   the sampling kernel on resident data.
+//! - `serve-sample --batch <bin> --params <json> [--gpu-free-mib-min
+//!   <n>] [--no-fallback]` — fused serving sample (ABI v3): per-row
+//!   temperature/top-k/top-p/seed/draw from the params file, through
+//!   the backend dispatch, compared against the f64 reference.
+//! - `spec-verify --fixture <json> [--gpu-free-mib-min <n>]
+//!   [--no-fallback]` — speculative-decoding verification (ABI v3)
+//!   of one JSON fixture, compared exactly against the f64
+//!   reference and the fixture's recorded expectations.
 //! - `backend-info` — report backend availability (GPU residency policy
 //!   + kernel ABI) without allocating.
 //! - `run --export <groups.json> --trainlab-receipt <receipt.json>
@@ -470,6 +478,249 @@ fn mode_sample_bench(args: &[String]) -> Result<bool, ScoringError> {
     Ok(true)
 }
 
+/// Worst chosen-token logprob |Δ| allowed between the Mojo serving
+/// kernel and the crate's f64 reference (device math is f32; the
+/// agreement class is f32 precision, stated in the kernel header).
+const SERVE_LOGP_DIFF_MAX: f64 = 1e-2;
+
+/// Parse a per-row serving parameter set from a JSON file:
+/// `{"seed": n, "rows": [{"temperature": t, "top_k": k, "top_p": p,
+/// "seed": s, "draw_index": d}, ...]}` — row entries may omit `seed`
+/// (the top-level seed applies) and `draw_index` (0).
+fn read_serve_params(path: &str) -> Result<Vec<SampleParams>, ScoringError> {
+    let value = read_json(path)?;
+    let default_seed = value
+        .get("seed")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let rows_json = value
+        .get("rows")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| ScoringError::InputFile {
+            source: path.to_string(),
+            detail: "params file has no rows array".to_string(),
+        })?;
+    let mut out = Vec::with_capacity(rows_json.len());
+    for entry in rows_json {
+        out.push(SampleParams {
+            temperature: entry
+                .get("temperature")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(1.0) as f32,
+            top_k: entry
+                .get("top_k")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0) as u32,
+            top_p: entry
+                .get("top_p")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(1.0) as f32,
+            seed: entry
+                .get("seed")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(default_seed),
+            draw_index: entry
+                .get("draw_index")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0) as u32,
+        });
+    }
+    Ok(out)
+}
+
+/// Backend config from the shared `--gpu-free-mib-min` /
+/// `--no-fallback` flags (the `run`/`backend-info` discipline).
+#[cfg(feature = "trainlab-contract")]
+fn backend_config_from(args: &[String]) -> BackendConfig {
+    let mut config = BackendConfig::default();
+    if let Ok(value) = flag_value(args, "--gpu-free-mib-min") {
+        config.gpu_free_mib_min = value.parse().unwrap_or(config.gpu_free_mib_min);
+    }
+    if args.iter().any(|arg| arg == "--no-fallback") {
+        config.allow_reference_fallback = false;
+    }
+    config
+}
+
+/// `serve-sample` mode (ABI v3): fused serving sample of one batch
+/// file with per-row parameters from a JSON params file, through the
+/// backend dispatch. Prints the dispatch path, tokens, candidate
+/// counts, and chosen-token logprobs as one JSON object, plus the
+/// agreement against the crate's f64 reference (token agreement
+/// count and worst logprob |Δ|); fails if the logprob agreement
+/// exceeds SERVE_LOGP_DIFF_MAX. Sampling parity here is a
+/// distributional/agreement gate, not bit-exactness: the kernel's
+/// f32 walk and the reference's f64 walk can pick different tokens
+/// on knife-edge rows, which is why the distributional gate lives
+/// in tools/check_serving.py.
+#[cfg(feature = "trainlab-contract")]
+fn mode_serve_sample(args: &[String]) -> Result<bool, ScoringError> {
+    let (rows, width, logits) = read_batch_logits(&flag_value(args, "--batch")?)?;
+    let params = read_serve_params(&flag_value(args, "--params")?)?;
+    if params.len() != rows {
+        return Err(ScoringError::InputFile {
+            source: "params".to_string(),
+            detail: format!("{} param rows for {rows} batch rows", params.len()),
+        });
+    }
+    let config = backend_config_from(args);
+    let dispatch = backend::serve_sample(&logits, rows, width, &params, &config)?;
+    let batch = &dispatch.value;
+    let reference = randori::reference::serve_sample_batch(&logits, rows, width, &params);
+    let mut token_agree = 0_usize;
+    let mut worst_logp = 0.0_f64;
+    for (row, outcome) in reference.iter().enumerate() {
+        if outcome.token == batch.tokens[row] {
+            token_agree += 1;
+        }
+        let diff = (f64::from(batch.logps[row]) - f64::from(outcome.logprob)).abs();
+        if diff > worst_logp {
+            worst_logp = diff;
+        }
+    }
+    println!(
+        "{}",
+        serde_json::json!({
+            "path": dispatch.path.as_str(),
+            "fallback_reason": dispatch.fallback_reason,
+            "tokens": batch.tokens,
+            "candidate_counts": batch.candidate_counts,
+            "logps": batch.logps,
+            "reference_token_agreement": token_agree,
+            "reference_rows": rows,
+            "reference_worst_logp_diff": worst_logp,
+        })
+    );
+    Ok(worst_logp <= SERVE_LOGP_DIFF_MAX)
+}
+
+/// Read an f32 array field from a JSON fixture as f32 values.
+fn json_f32s(value: &serde_json::Value, field: &str) -> Result<Vec<f32>, ScoringError> {
+    Ok(json_f64s(value, field)?
+        .into_iter()
+        .map(|v| v as f32)
+        .collect())
+}
+
+/// Read an i32 array field from a JSON fixture.
+fn json_i32s(value: &serde_json::Value, field: &str) -> Result<Vec<i32>, ScoringError> {
+    let items =
+        value
+            .get(field)
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| ScoringError::InputFile {
+                source: field.to_string(),
+                detail: "missing or non-array field".to_string(),
+            })?;
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        out.push(item.as_i64().ok_or_else(|| ScoringError::InputFile {
+            source: field.to_string(),
+            detail: "non-integer array element".to_string(),
+        })? as i32);
+    }
+    Ok(out)
+}
+
+/// `spec-verify` mode (ABI v3): speculative verification of one JSON
+/// fixture through the backend dispatch, compared EXACTLY against
+/// the crate's f64 reference (accept/reject agreement is exact by
+/// design — see the kernel header's margin discipline) and, when the
+/// fixture carries an `expected` object, against it too. Any
+/// mismatch fails the mode.
+#[cfg(feature = "trainlab-contract")]
+fn mode_spec_verify(args: &[String]) -> Result<bool, ScoringError> {
+    let fixture_path = flag_value(args, "--fixture")?;
+    let fixture = read_json(&fixture_path)?;
+    let rows = fixture
+        .get("rows")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| ScoringError::InputFile {
+            source: fixture_path.clone(),
+            detail: "fixture has no rows".to_string(),
+        })? as usize;
+    let vocab = fixture
+        .get("vocab")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| ScoringError::InputFile {
+            source: fixture_path.clone(),
+            detail: "fixture has no vocab".to_string(),
+        })? as usize;
+    let draft_len = fixture
+        .get("draft_len")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| ScoringError::InputFile {
+            source: fixture_path.clone(),
+            detail: "fixture has no draft_len".to_string(),
+        })? as usize;
+    let seed = fixture
+        .get("seed")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let target = json_f32s(&fixture, "target_logits")?;
+    let draft = json_f32s(&fixture, "draft_logits")?;
+    let draft_tokens = json_i32s(&fixture, "draft_tokens")?;
+    let config = backend_config_from(args);
+    let dispatch = backend::spec_verify(
+        &target,
+        &draft,
+        rows,
+        vocab,
+        draft_len,
+        &draft_tokens,
+        seed,
+        &config,
+    )?;
+    let batch = &dispatch.value;
+    let reference = randori::reference::spec_verify_batch(
+        &target,
+        &draft,
+        rows,
+        vocab,
+        draft_len,
+        &draft_tokens,
+        seed,
+    );
+    let mut exact = true;
+    for (row, outcome) in reference.iter().enumerate() {
+        let base = row * (draft_len + 1);
+        if batch.tokens[base..base + draft_len + 1] != outcome.tokens
+            || batch.accepted[row] != outcome.accepted as i32
+            || batch.kinds[row] != outcome.kind
+            || batch.first_rejects[row] != outcome.first_reject
+        {
+            exact = false;
+        }
+    }
+    let mut expected_match: Option<bool> = None;
+    if let Some(expected) = fixture.get("expected") {
+        let exp_tokens = json_i32s(expected, "tokens")?;
+        let exp_accepted = json_i32s(expected, "accepted")?;
+        let exp_kinds = json_i32s(expected, "kinds")?;
+        let exp_rejects = json_i32s(expected, "first_rejects")?;
+        expected_match = Some(
+            exp_tokens == batch.tokens
+                && exp_accepted == batch.accepted
+                && exp_kinds == batch.kinds
+                && exp_rejects == batch.first_rejects,
+        );
+    }
+    println!(
+        "{}",
+        serde_json::json!({
+            "path": dispatch.path.as_str(),
+            "fallback_reason": dispatch.fallback_reason,
+            "tokens": batch.tokens,
+            "accepted": batch.accepted,
+            "kinds": batch.kinds,
+            "first_rejects": batch.first_rejects,
+            "reference_exact": exact,
+            "expected_match": expected_match,
+        })
+    );
+    Ok(exact && expected_match.unwrap_or(true))
+}
+
 /// `backend-info` mode: availability probe (no allocation).
 #[cfg(feature = "trainlab-contract")]
 fn mode_backend_info(args: &[String]) -> Result<bool, ScoringError> {
@@ -630,6 +881,10 @@ fn run() -> Result<bool, ScoringError> {
         }
         "sample-bench" => mode_sample_bench(&args),
         #[cfg(feature = "trainlab-contract")]
+        "serve-sample" => mode_serve_sample(&args),
+        #[cfg(feature = "trainlab-contract")]
+        "spec-verify" => mode_spec_verify(&args),
+        #[cfg(feature = "trainlab-contract")]
         "sample" => mode_sample(&args),
         #[cfg(feature = "trainlab-contract")]
         "backend-info" => mode_backend_info(&args),
@@ -638,7 +893,7 @@ fn run() -> Result<bool, ScoringError> {
         other => Err(ScoringError::InputFile {
             source: other.to_string(),
             detail: "unknown mode (version|score|advantages|bench|sample|sample-bench|\
-                     backend-info|run)"
+                     backend-info|run|serve-sample|spec-verify)"
                 .to_string(),
         }),
     }
