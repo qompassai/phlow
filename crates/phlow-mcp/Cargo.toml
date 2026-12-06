@@ -48,3 +48,6 @@ toml = "0.8"
 p256 = { version = "0.13", features = ["ecdsa", "std"] }
 # sha2: passport task_hash binding (sha256 of the task text).
 sha2 = "0.10"
+
+[dev-dependencies]
+phlow-phlowgard = { version = "0.1.0", path = "../phlow-phlowgard" }

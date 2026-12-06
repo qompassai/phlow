@@ -129,6 +129,34 @@ impl Trajectory {
         }
     }
 
+    /// Build a trajectory whose log is exactly `events` (the
+    /// snapshot-import path). The log is taken verbatim — its
+    /// first event is the source trajectory's own
+    /// `SessionStarted` — and must respect the log bound. No
+    /// event is added, dropped, or rewritten: import is a copy,
+    /// and the fold of the copy equals the fold of the original
+    /// under the same policy (verified by the snapshot battery).
+    ///
+    /// # Errors
+    ///
+    /// [`FlowError::LogFull`] if `events` exceeds [`EVENTS_MAX`];
+    /// [`FlowError::Policy`] if the log is empty (a trajectory
+    /// must begin with its start event).
+    pub fn from_events(policy: Arc<Policy>, events: &[Event]) -> Result<Trajectory, FlowError> {
+        if events.is_empty() {
+            return Err(FlowError::Policy(
+                "a trajectory log cannot be empty".to_string(),
+            ));
+        }
+        if events.len() > EVENTS_MAX {
+            return Err(FlowError::LogFull);
+        }
+        Ok(Trajectory {
+            policy,
+            events: events.to_vec(),
+        })
+    }
+
     /// The policy this trajectory runs under.
     pub fn policy(&self) -> &Policy {
         &self.policy

@@ -22,6 +22,7 @@
 //! reuses this dispatch unchanged.
 
 use crate::error::RuntimeError;
+use crate::hybrid::HybridGate;
 use crate::passport::PassportGate;
 use crate::protocol::{self, INTERNAL_ERROR, INVALID_PARAMS};
 use crate::schema::validate_arguments;
@@ -115,6 +116,12 @@ pub struct McpServer<R: McpRuntime> {
     /// there. See [`crate::trajectory`] for the session keying,
     /// lifecycle, and event mapping.
     trajectory_gate: Option<TrajectoryGate>,
+    /// The hybrid gate (SemFW hybrid, stages H1/H2). When set it
+    /// supersedes `trajectory_gate`: same dispatch position, but
+    /// sessions may be snapshot-seeded and the store may be
+    /// shared with a co-deployed runtime. `None` (and no
+    /// trajectory gate) = pre-gate behaviour, byte-identical.
+    hybrid_gate: Option<HybridGate>,
 }
 
 impl<R: McpRuntime> McpServer<R> {
@@ -125,6 +132,7 @@ impl<R: McpRuntime> McpServer<R> {
             board: Arc::new(Mutex::new(FocusBoard::new())),
             passport_gate: None,
             trajectory_gate: None,
+            hybrid_gate: None,
         }
     }
 
@@ -146,6 +154,35 @@ impl<R: McpRuntime> McpServer<R> {
     /// from the client being gated.
     pub fn set_trajectory_gate(&mut self, gate: TrajectoryGate) {
         self.trajectory_gate = Some(gate);
+    }
+
+    /// Configure the hybrid gate (operator-side act).
+    pub fn set_hybrid_gate(&mut self, gate: HybridGate) {
+        self.hybrid_gate = Some(gate);
+    }
+
+    /// The configured hybrid gate, if any (a clone of the shared
+    /// handle — co-deployed faces hold clones of the same store).
+    pub fn hybrid_gate(&self) -> Option<HybridGate> {
+        self.hybrid_gate.clone()
+    }
+
+    /// Bind a runtime trajectory snapshot to a session (hybrid
+    /// stage H1, operator-side act at bind time). Fails closed
+    /// on any mismatch; with no hybrid gate configured it is an
+    /// error, never a silent no-op.
+    pub fn bind_snapshot(
+        &mut self,
+        caller: &str,
+        snapshot: &phlow_phlowgard::TrajectorySnapshot,
+    ) -> Result<(), String> {
+        let Some(gate) = &self.hybrid_gate else {
+            return Err("phlowgard: no hybrid gate configured".to_string());
+        };
+        // The task binding at bind time is the snapshot's own run;
+        // passport-bound sessions re-check the binding at propose
+        // time through the shared key (see hybrid module docs).
+        gate.bind_snapshot(caller, None, snapshot)
     }
 
     /// The configured trajectory gate, if any.
@@ -250,7 +287,25 @@ impl<R: McpRuntime> McpServer<R> {
         // what the result recording needs after execution: the
         // session key parts and the decided digest.
         let mut allowed: Option<(String, Option<String>, String)> = None;
-        if let Some(gate) = &mut self.trajectory_gate {
+        let mut hybrid_allowed = false;
+        if let Some(gate) = &self.hybrid_gate {
+            let Some(caller_name) = caller else {
+                return CallOutcome::refusal(
+                    INVALID_PARAMS,
+                    "phlowgard: caller has no transport identity",
+                );
+            };
+            match gate.propose(caller_name, task_binding.as_deref(), name, args) {
+                Ok(Decision::Allow(info)) => {
+                    allowed = Some((caller_name.to_string(), task_binding.clone(), info.digest));
+                    hybrid_allowed = true;
+                }
+                Ok(Decision::Block(info)) => {
+                    return CallOutcome::refusal(INVALID_PARAMS, trajectory::block_message(&info));
+                }
+                Err(reason) => return CallOutcome::refusal(INVALID_PARAMS, reason),
+            }
+        } else if let Some(gate) = &mut self.trajectory_gate {
             let Some(caller_name) = caller else {
                 return CallOutcome::refusal(
                     INVALID_PARAMS,
@@ -276,8 +331,17 @@ impl<R: McpRuntime> McpServer<R> {
                     ..
                 }
             )
-            && let Some(gate) = &mut self.trajectory_gate
-            && let Err(reason) = gate.record_result(caller_name, task.as_deref(), name, digest)
+            && let Err(reason) = if hybrid_allowed {
+                match &self.hybrid_gate {
+                    Some(gate) => gate.record_result(caller_name, task.as_deref(), name, digest),
+                    None => Ok(()),
+                }
+            } else {
+                match &mut self.trajectory_gate {
+                    Some(gate) => gate.record_result(caller_name, task.as_deref(), name, digest),
+                    None => Ok(()),
+                }
+            }
         {
             // The call executed; its result could not be
             // recorded (the log filled at the boundary). The

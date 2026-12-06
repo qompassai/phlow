@@ -41,6 +41,7 @@ pub mod event;
 pub mod gate;
 pub mod label;
 pub mod policy;
+pub mod snapshot;
 pub mod trajectory;
 
 pub use error::FlowError;
@@ -48,6 +49,10 @@ pub use event::{Event, JoinSpec, ProposedAction};
 pub use gate::{Decision, RemedyOption, RemedyPlan, action_digest, apply_sanitizer, decide};
 pub use label::{Label, LabelDelta, LabelSnapshot, ReaderSet};
 pub use policy::Policy;
+pub use snapshot::{
+    FoldCheckpoint, TrajectorySnapshot, export_snapshot, fold_checkpointed, seeded_trajectory,
+    verify_snapshot,
+};
 pub use trajectory::Trajectory;
 
 /// Most events in one trajectory log. A trajectory that needs more

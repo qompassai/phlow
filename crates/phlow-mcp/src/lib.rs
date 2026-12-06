@@ -24,6 +24,7 @@ pub mod client;
 pub mod error;
 pub mod guard;
 pub mod handler;
+pub mod hybrid;
 pub mod json_ascii;
 pub mod passport;
 pub mod protocol;
@@ -37,6 +38,7 @@ pub use client::{
 pub use error::{McpError, RuntimeError};
 pub use guard::{GuardAction, classify};
 pub use handler::{PhlowHandler, serve_stdio};
+pub use hybrid::HybridGate;
 pub use json_ascii::{DumpsError, dumps};
 pub use passport::{
     AdvisoryInspector, Annotation, Claims, LABEL_BUNDLES, META_PASSPORT, META_PASSPORT_NONCE,
