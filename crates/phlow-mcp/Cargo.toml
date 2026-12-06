@@ -37,3 +37,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "io
 # uses for the operator config). Only toml::Value is used; profile
 # validation is explicit control flow in client::parse_profile.
 toml = "0.8"
+
+# p256: ES256 (ECDSA over P-256) verification for SemFW passports
+# (hand-off H1). Pure-Rust, no-FFI; used only to verify issuer
+# signatures and, in tests, to mint fixture passports.
+p256 = { version = "0.13", features = ["ecdsa", "std"] }
+# sha2: passport task_hash binding (sha256 of the task text).
+sha2 = "0.10"

@@ -25,6 +25,7 @@ pub mod error;
 pub mod guard;
 pub mod handler;
 pub mod json_ascii;
+pub mod passport;
 pub mod protocol;
 pub mod schema;
 pub mod server;
@@ -36,6 +37,11 @@ pub use error::{McpError, RuntimeError};
 pub use guard::{GuardAction, classify};
 pub use handler::{PhlowHandler, serve_stdio};
 pub use json_ascii::{DumpsError, dumps};
+pub use passport::{
+    AdvisoryInspector, Annotation, Claims, LABEL_BUNDLES, META_PASSPORT, META_PASSPORT_NONCE,
+    PassportCall, PassportCeiling, PassportGate, bundle_tools, issue_token, verify_token,
+    verifying_key_b64, verifying_key_from_b64,
+};
 pub use protocol::{
     CACHE_SCOPE, CACHE_TTL_MS, INSTRUCTIONS, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST,
     MAX_FRAME_BYTES, META_CLIENT_CAPABILITIES, META_CLIENT_INFO, META_PROTOCOL_VERSION,

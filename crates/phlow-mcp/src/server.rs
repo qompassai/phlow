@@ -22,6 +22,7 @@
 //! reuses this dispatch unchanged.
 
 use crate::error::RuntimeError;
+use crate::passport::PassportGate;
 use crate::protocol::{self, INTERNAL_ERROR, INVALID_PARAMS};
 use crate::schema::validate_arguments;
 use phlow_attention::{Focus, FocusBoard};
@@ -97,6 +98,12 @@ pub struct McpServer<R: McpRuntime> {
     /// The joint-attention coordination board. Shareable with the
     /// runtime's dispatch gate via [`McpServer::set_attention_board`].
     board: Arc<Mutex<FocusBoard>>,
+    /// The SemFW passport gate (hand-off H1). `None` = no passport
+    /// layer configured: dispatch behaves exactly as it did before
+    /// the layer existed. When set, every call must be covered by
+    /// a verified passport *in addition to* passing the existing
+    /// dispatch checks — the passport only ever narrows.
+    passport_gate: Option<PassportGate>,
 }
 
 impl<R: McpRuntime> McpServer<R> {
@@ -105,7 +112,21 @@ impl<R: McpRuntime> McpServer<R> {
         McpServer {
             runtime,
             board: Arc::new(Mutex::new(FocusBoard::new())),
+            passport_gate: None,
         }
+    }
+
+    /// Configure the SemFW passport gate. Operator-side act: the
+    /// gate's verifying key and ceiling come from operator
+    /// configuration, never from the client being gated.
+    pub fn set_passport_gate(&mut self, gate: PassportGate) {
+        self.passport_gate = Some(gate);
+    }
+
+    /// The configured passport gate, if any (the operator surface
+    /// reads advisory annotations from it).
+    pub fn passport_gate(&self) -> Option<&PassportGate> {
+        self.passport_gate.as_ref()
     }
 
     /// Replace the attention board with a shared one, so the
@@ -149,6 +170,25 @@ impl<R: McpRuntime> McpServer<R> {
     /// keys before any handler runs, so that refusal lives in the
     /// era guard, where the raw frame is still visible (GAP-2).
     pub fn call_tool(&mut self, name: &str, args: &Value, caller: Option<&str>) -> CallOutcome {
+        self.call_tool_with_passport(name, args, caller, None, None)
+    }
+
+    /// Dispatch one `tools/call` with SemFW passport carriage
+    /// (hand-off H1): the token and freshness nonce extracted from
+    /// the request `_meta` by the handler. Validation order is the
+    /// existing one (catalog, strict schema), then — only when a
+    /// passport gate is configured — the passport check, then
+    /// execution. A passport denial is a protocol refusal, like
+    /// the schema refusals: the call never executes. With no gate
+    /// configured this is exactly [`McpServer::call_tool`].
+    pub fn call_tool_with_passport(
+        &mut self,
+        name: &str,
+        args: &Value,
+        caller: Option<&str>,
+        passport: Option<&str>,
+        nonce: Option<&str>,
+    ) -> CallOutcome {
         let Some(spec) = protocol::tool_spec(name) else {
             return CallOutcome::refusal(INVALID_PARAMS, "Unknown Phlow tool");
         };
@@ -161,6 +201,17 @@ impl<R: McpRuntime> McpServer<R> {
                 return CallOutcome::refusal(INVALID_PARAMS, "Arguments must be an object");
             }
         };
+        if let Some(gate) = &mut self.passport_gate {
+            // Wall-clock expiry lives at this transport layer; the
+            // gate also counts the passport's step budget (H4).
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs())
+                .unwrap_or(0);
+            if let Err(reason) = gate.check(caller, passport, nonce, name, args_obj, now) {
+                return CallOutcome::refusal(INVALID_PARAMS, reason);
+            }
+        }
         self.execute_tool(name, args_obj, caller)
     }
 

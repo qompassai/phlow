@@ -81,6 +81,20 @@ fn caller_name(meta: &RequestMetaObject) -> Option<String> {
     meta.client_info().map(|info| info.name)
 }
 
+/// A string-valued `_meta` field, or `None` if absent or not a
+/// string. The SemFW passport carriage (hand-off H1) rides here:
+/// the token under `io.phlow/passport`, the freshness nonce
+/// under `io.phlow/passportNonce`. Absence is not an error at
+/// this layer — the domain dispatch decides (a configured
+/// passport gate fails closed on a missing token).
+fn meta_string(meta: &RequestMetaObject, key: &str) -> Option<String> {
+    meta.0
+        .0
+        .get(key)
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+}
+
 /// Map a domain refusal to the SDK's error carriage, preserving
 /// the refusal's code and message verbatim.
 fn refusal_error(code: i32, message: String) -> ErrorData {
@@ -150,12 +164,20 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
             .map(Value::Object)
             .unwrap_or_else(|| serde_json::json!({}));
         let caller = caller_name(&context.meta);
+        let passport = meta_string(&context.meta, crate::passport::META_PASSPORT);
+        let nonce = meta_string(&context.meta, crate::passport::META_PASSPORT_NONCE);
         let outcome = {
             let mut server = self
                 .server
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            server.call_tool(&request.name, &args, caller.as_deref())
+            server.call_tool_with_passport(
+                &request.name,
+                &args,
+                caller.as_deref(),
+                passport.as_deref(),
+                nonce.as_deref(),
+            )
         };
         match outcome {
             CallOutcome::Refusal { code, message } => Err(refusal_error(code, message)),

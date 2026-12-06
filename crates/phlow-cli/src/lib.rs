@@ -251,6 +251,20 @@ fn serve(runtime: wiring::ProductionRuntime) -> Result<i32, String> {
     if let Some(board) = board {
         server.set_attention_board(board);
     }
+    // SemFW passport gate (hand-offs H1/H2): enabled only when the
+    // operator supplies the issuer's *public* key in the
+    // environment (base64url X||Y). The issuer's signing key never
+    // enters this process; with the variable unset the server
+    // behaves exactly as it did before the passport layer existed.
+    // A malformed key is a startup error, never a silent disable.
+    if let Ok(pubkey) = std::env::var("PHLOW_PASSPORT_ISSUER_PUBKEY") {
+        let key = phlow_mcp::verifying_key_from_b64(pubkey.trim())
+            .map_err(|reason| format!("PHLOW_PASSPORT_ISSUER_PUBKEY: {reason}"))?;
+        server.set_passport_gate(phlow_mcp::PassportGate::new(
+            key,
+            phlow_mcp::PassportCeiling::default(),
+        ));
+    }
     match phlow_mcp::serve_stdio(server) {
         Ok(()) => Ok(0),
         Err(error) => Err(error.to_string()),
