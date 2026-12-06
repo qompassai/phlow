@@ -29,6 +29,7 @@ pub mod passport;
 pub mod protocol;
 pub mod schema;
 pub mod server;
+pub mod trajectory;
 
 pub use client::{
     ClientError, FRAME_BYTES_MAX, McpClient, McpServerConfig, load_profile, parse_profile,
@@ -50,3 +51,4 @@ pub use protocol::{
 };
 pub use schema::validate_arguments;
 pub use server::{CallOutcome, FakeRuntime, McpRuntime, McpServer};
+pub use trajectory::{TRAJECTORIES_MAX, TrajectoryGate};

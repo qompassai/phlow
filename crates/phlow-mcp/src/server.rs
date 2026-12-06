@@ -25,7 +25,9 @@ use crate::error::RuntimeError;
 use crate::passport::PassportGate;
 use crate::protocol::{self, INTERNAL_ERROR, INVALID_PARAMS};
 use crate::schema::validate_arguments;
+use crate::trajectory::{self, TrajectoryGate};
 use phlow_attention::{Focus, FocusBoard};
+use phlow_phlowgard::Decision;
 use serde_json::{Map, Value};
 use std::sync::{Arc, Mutex};
 
@@ -104,6 +106,15 @@ pub struct McpServer<R: McpRuntime> {
     /// a verified passport *in addition to* passing the existing
     /// dispatch checks — the passport only ever narrows.
     passport_gate: Option<PassportGate>,
+    /// The phlowgard trajectory gate (SemFW follow-on, option A).
+    /// `None` = no trajectory layer configured: dispatch behaves
+    /// exactly as it did before the layer existed. When set, every
+    /// call that passes the layers above it is proposed to
+    /// phlowgard's `decide()` over the caller's session
+    /// trajectory, and a successful execution records its result
+    /// there. See [`crate::trajectory`] for the session keying,
+    /// lifecycle, and event mapping.
+    trajectory_gate: Option<TrajectoryGate>,
 }
 
 impl<R: McpRuntime> McpServer<R> {
@@ -113,6 +124,7 @@ impl<R: McpRuntime> McpServer<R> {
             runtime,
             board: Arc::new(Mutex::new(FocusBoard::new())),
             passport_gate: None,
+            trajectory_gate: None,
         }
     }
 
@@ -127,6 +139,18 @@ impl<R: McpRuntime> McpServer<R> {
     /// reads advisory annotations from it).
     pub fn passport_gate(&self) -> Option<&PassportGate> {
         self.passport_gate.as_ref()
+    }
+
+    /// Configure the phlowgard trajectory gate. Operator-side
+    /// act: the policy comes from operator configuration, never
+    /// from the client being gated.
+    pub fn set_trajectory_gate(&mut self, gate: TrajectoryGate) {
+        self.trajectory_gate = Some(gate);
+    }
+
+    /// The configured trajectory gate, if any.
+    pub fn trajectory_gate(&self) -> Option<&TrajectoryGate> {
+        self.trajectory_gate.as_ref()
     }
 
     /// Replace the attention board with a shared one, so the
@@ -177,10 +201,15 @@ impl<R: McpRuntime> McpServer<R> {
     /// (hand-off H1): the token and freshness nonce extracted from
     /// the request `_meta` by the handler. Validation order is the
     /// existing one (catalog, strict schema), then — only when a
-    /// passport gate is configured — the passport check, then
-    /// execution. A passport denial is a protocol refusal, like
-    /// the schema refusals: the call never executes. With no gate
-    /// configured this is exactly [`McpServer::call_tool`].
+    /// passport gate is configured — the passport check, then —
+    /// only when a trajectory gate is configured — the phlowgard
+    /// `decide()` proposal over the caller's session trajectory,
+    /// then execution; a successful execution records its result
+    /// in the trajectory. A denial at either gate is a protocol
+    /// refusal, like the schema refusals: the call never executes,
+    /// and a call refused by an earlier layer is never proposed
+    /// to a later one. With neither gate configured this is
+    /// exactly [`McpServer::call_tool`].
     pub fn call_tool_with_passport(
         &mut self,
         name: &str,
@@ -201,6 +230,9 @@ impl<R: McpRuntime> McpServer<R> {
                 return CallOutcome::refusal(INVALID_PARAMS, "Arguments must be an object");
             }
         };
+        // The verified passport's task binding, when a passport
+        // gate is configured: it refines the trajectory key.
+        let mut task_binding: Option<String> = None;
         if let Some(gate) = &mut self.passport_gate {
             // Wall-clock expiry lives at this transport layer; the
             // gate also counts the passport's step budget (H4).
@@ -208,11 +240,54 @@ impl<R: McpRuntime> McpServer<R> {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|elapsed| elapsed.as_secs())
                 .unwrap_or(0);
-            if let Err(reason) = gate.check(caller, passport, nonce, name, args_obj, now) {
-                return CallOutcome::refusal(INVALID_PARAMS, reason);
+            match gate.check_claims(caller, passport, nonce, name, args_obj, now) {
+                Ok(claims) => task_binding = Some(claims.task_id),
+                Err(reason) => return CallOutcome::refusal(INVALID_PARAMS, reason),
             }
         }
-        self.execute_tool(name, args_obj, caller)
+        // The trajectory gate: propose the call to phlowgard's
+        // decide() over the session trajectory. `allowed` carries
+        // what the result recording needs after execution: the
+        // session key parts and the decided digest.
+        let mut allowed: Option<(String, Option<String>, String)> = None;
+        if let Some(gate) = &mut self.trajectory_gate {
+            let Some(caller_name) = caller else {
+                return CallOutcome::refusal(
+                    INVALID_PARAMS,
+                    "phlowgard: caller has no transport identity",
+                );
+            };
+            match gate.propose(caller_name, task_binding.as_deref(), name, args) {
+                Ok(Decision::Allow(info)) => {
+                    allowed = Some((caller_name.to_string(), task_binding.clone(), info.digest));
+                }
+                Ok(Decision::Block(info)) => {
+                    return CallOutcome::refusal(INVALID_PARAMS, trajectory::block_message(&info));
+                }
+                Err(reason) => return CallOutcome::refusal(INVALID_PARAMS, reason),
+            }
+        }
+        let outcome = self.execute_tool(name, args_obj, caller);
+        if let Some((caller_name, task, digest)) = &allowed
+            && matches!(
+                outcome,
+                CallOutcome::Result {
+                    is_error: false,
+                    ..
+                }
+            )
+            && let Some(gate) = &mut self.trajectory_gate
+            && let Err(reason) = gate.record_result(caller_name, task.as_deref(), name, digest)
+        {
+            // The call executed; its result could not be
+            // recorded (the log filled at the boundary). The
+            // trajectory is full, so every later proposal fails
+            // closed — surface the fact on stderr, where this
+            // crate's diagnostics live, rather than rewriting a
+            // completed call into a refusal after the fact.
+            eprintln!("phlow-mcp: {reason}");
+        }
+        outcome
     }
 
     /// Dispatch one `flow_attention_*` tool against the shared

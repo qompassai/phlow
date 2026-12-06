@@ -7,7 +7,10 @@
 //! lives here, inside phlow-mcp's existing mediation: when a gate
 //! is configured on [`crate::McpServer`], every `tools/call` must
 //! also be covered by a passport, so effective permission is the
-//! intersection of the deployment ceiling and the passport. A
+//! intersection of the deployment ceiling and the passport —
+//! and, when the trajectory gate is also configured, of
+//! phlowgard's `decide()` over the session trajectory (see
+//! [`crate::trajectory`]). A
 //! passport can only ever *narrow* what the ceiling permits; the
 //! widening-shaped field from the paper (`scope_source =
 //! user_granted`) is refused at verification time, not honoured.
@@ -27,8 +30,10 @@
 //! policy.py / proxy.py), which is the specification of behaviour;
 //! the gate battery in `tests/passport_battery.rs` ports its 36
 //! cases. One estate correction is layered on top, per hand-off
-//! H4: expiry is wall-clock at this transport layer (the gate is
-//! not phlowgard's `decide()`, which stays clock-free) *plus* an
+//! H4: expiry is wall-clock at this transport layer (phlowgard's
+//! `decide()` stays clock-free — it is wired beside this gate,
+//! over the session trajectory, in [`crate::trajectory`])
+//! *plus* an
 //! optional per-passport step budget (`max_calls`, the log-step
 //! analogue) counted by the gate.
 //!
@@ -453,11 +458,19 @@ fn resource_arg(tool: &str) -> Option<&'static str> {
 }
 
 // ---------------------------------------------------------------------
-// The ceiling: the deployment-policy stand-in, ported from the
-// prototype's policy.decide(). In the estate this role is played
-// by operator configuration (named checks, registered agents,
-// run enablement, caps); the gate intersects the passport with
-// it, so neither can widen the other.
+// The ceiling: deployment-shape confinement for this face,
+// ported from the prototype's policy.decide(). It began as the
+// stand-in for phlowgard's decide() (SemFW H1: no decide() was
+// reachable from this crate); since the Owner's option-A ruling
+// (2026-12-06) the real decide() runs at dispatch in
+// crate::trajectory, and the ceiling is kept for the one use
+// decide() does not cover: operator-configured deployment
+// shape a phlowgard policy cannot express — the named-check
+// registry (contracts cannot enum-match an argument), the
+// registered attention agents, run enablement, and argument
+// size caps. It is a named conjunct in the gate order, not a
+// second authorization gate: passport ∧ ceiling ∧ decide(),
+// each with a disjoint concern, never a silent dual-gate.
 // ---------------------------------------------------------------------
 
 /// Operator-configured deployment policy for the passport gate.
@@ -667,13 +680,10 @@ impl PassportGate {
         self.seen.insert(pair);
     }
 
-    /// Check one call. `Ok(())` allows dispatch to proceed to the
-    /// existing tool execution; `Err(reason)` denies, with the
-    /// stage named in the reason. Check order mirrors the
-    /// prototype's proxy: verify → holder → task → freshness →
-    /// step budget → scope → resource + argument scope → ceiling.
-    /// The advisory inspector runs last and cannot affect the
-    /// outcome.
+    /// Check one call, discarding the verified claims. Kept for
+    /// callers that need only the verdict; the mediation uses
+    /// [`PassportGate::check_claims`], whose claims carry the
+    /// task binding the trajectory gate keys on.
     #[allow(clippy::too_many_arguments)]
     pub fn check(
         &mut self,
@@ -684,6 +694,28 @@ impl PassportGate {
         args: &Map<String, Value>,
         now: u64,
     ) -> Result<(), String> {
+        self.check_claims(caller, token, nonce, tool, args, now)
+            .map(|_| ())
+    }
+
+    /// Check one call. `Ok(claims)` allows dispatch to proceed to
+    /// the existing tool execution and hands the caller the
+    /// verified claims; `Err(reason)` denies, with the
+    /// stage named in the reason. Check order mirrors the
+    /// prototype's proxy: verify → holder → task → freshness →
+    /// step budget → scope → resource + argument scope → ceiling.
+    /// The advisory inspector runs last and cannot affect the
+    /// outcome.
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_claims(
+        &mut self,
+        caller: Option<&str>,
+        token: Option<&str>,
+        nonce: Option<&str>,
+        tool: &str,
+        args: &Map<String, Value>,
+        now: u64,
+    ) -> Result<Claims, String> {
         let Some(token) = token else {
             return Err("passport: no passport presented".to_owned());
         };
@@ -758,6 +790,6 @@ impl PassportGate {
                 });
             }
         }
-        Ok(())
+        Ok(claims)
     }
 }

@@ -2031,6 +2031,7 @@ dependencies = [
  "p256",
  "phlow-attention",
  "phlow-json",
+ "phlow-phlowgard",
  "rmcp",
  "ryu",
  "serde_json",

@@ -265,6 +265,21 @@ fn serve(runtime: wiring::ProductionRuntime) -> Result<i32, String> {
             phlow_mcp::PassportCeiling::default(),
         ));
     }
+    // Phlowgard trajectory gate (SemFW follow-on, Owner ruling
+    // 2026-12-06, option A): enabled only when the operator names
+    // a phlowgard policy file in the environment. The policy is
+    // loaded and coverage-validated against the tool catalog at
+    // startup; a bad path, a malformed policy, or a coverage gap
+    // is a startup error, never a silent disable. With the
+    // variable unset the server behaves exactly as it did before
+    // the trajectory layer existed.
+    if let Ok(path) = std::env::var("PHLOW_PHLOWGARD_POLICY") {
+        let text = std::fs::read_to_string(&path)
+            .map_err(|err| format!("PHLOW_PHLOWGARD_POLICY ({path}): {err}"))?;
+        let gate = phlow_mcp::TrajectoryGate::from_toml(&text)
+            .map_err(|reason| format!("PHLOW_PHLOWGARD_POLICY ({path}): {reason}"))?;
+        server.set_trajectory_gate(gate);
+    }
     match phlow_mcp::serve_stdio(server) {
         Ok(()) => Ok(0),
         Err(error) => Err(error.to_string()),
