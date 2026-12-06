@@ -25,9 +25,9 @@
 //!   evidence, not a budget-fitting corpus.
 //!
 //! - `capture` records one run's PH-7 lesson capture. The lane is
-//!   derived inside the capture from the run's flowguard
+//!   derived inside the capture from the run's phlowgard
 //!   trajectory label — `--trajectory` names a file holding the
-//!   label snapshot in flowguard's own JSON shape (a multi-agent
+//!   label snapshot in phlowgard's own JSON shape (a multi-agent
 //!   session report's `final_label`); without one, the capture
 //!   fails closed to the restricted lane. There is no lane flag:
 //!   a caller-asserted lane is exactly what PH-7 forbids.
@@ -41,7 +41,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use phlow_flowguard::label::LabelSnapshot;
+use phlow_phlowgard::label::LabelSnapshot;
 use phlow_self_improve::capture::CaptureStore;
 use phlow_self_improve::divergence::DivergenceStore;
 use phlow_self_improve::lessons::LessonStore;

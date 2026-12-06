@@ -19,7 +19,7 @@
 //!
 //! PH-7 adds lesson capture ([`capture`]): a finished run becomes a
 //! labelled lesson record for bloch, with the lane derived from
-//! flowguard's own trajectory label inside the capture — never
+//! phlowgard's own trajectory label inside the capture — never
 //! caller-asserted, never copied from the outcome row.
 //!
 //! PH-8 adds skill trust from run rows ([`skill_trust`]): outcome

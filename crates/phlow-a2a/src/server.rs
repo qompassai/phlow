@@ -3,7 +3,7 @@
 //! lifecycle.
 //!
 //! Plain words: an [`A2aServer`] owns a [`TaskStore`], a map of
-//! per-task flowguard trajectories, and an embedder-supplied
+//! per-task phlowgard trajectories, and an embedder-supplied
 //! [`AgentExecutor`]. Each connection is one thread; each task
 //! execution is one worker thread, counted against
 //! [`WORKERS_MAX`] — past the bound, new tasks are created directly
@@ -34,10 +34,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use phlow_attention::{Focus, FocusBoard};
-use phlow_flowguard::event::{JoinSpec, ProposedAction};
-use phlow_flowguard::gate::{BlockInfo, BlockReason, Decision};
-use phlow_flowguard::label::LabelDelta;
-use phlow_flowguard::{Policy, Trajectory};
+use phlow_phlowgard::event::{JoinSpec, ProposedAction};
+use phlow_phlowgard::gate::{BlockInfo, BlockReason, Decision};
+use phlow_phlowgard::label::LabelDelta;
+use phlow_phlowgard::{Policy, Trajectory};
 
 use crate::store::{StoreError, TaskStore};
 use crate::types::{
@@ -216,7 +216,7 @@ impl ExecCx {
 
     /// The task trajectory's current label snapshot, when a policy
     /// is configured.
-    pub fn trajectory_snapshot(&self) -> Option<phlow_flowguard::label::LabelSnapshot> {
+    pub fn trajectory_snapshot(&self) -> Option<phlow_phlowgard::label::LabelSnapshot> {
         self.shared.policy.as_ref()?;
         let trajectories = self.shared.trajectories.lock().ok()?;
         let trajectory = trajectories.get(&self.task_id)?;
@@ -253,7 +253,7 @@ impl ExecCx {
                 reasons: vec![BlockReason::PolicyMismatch {
                     detail: "no flow policy configured on this server".to_string(),
                 }],
-                remedies: phlow_flowguard::gate::RemedyPlan::default(),
+                remedies: phlow_phlowgard::gate::RemedyPlan::default(),
             }));
         };
         let decision = {
@@ -263,7 +263,7 @@ impl ExecCx {
                     reasons: vec![BlockReason::PolicyMismatch {
                         detail: "trajectory lock poisoned".to_string(),
                     }],
-                    remedies: phlow_flowguard::gate::RemedyPlan::default(),
+                    remedies: phlow_phlowgard::gate::RemedyPlan::default(),
                 })
             })?;
             let trajectory = trajectories.get_mut(&self.task_id).ok_or_else(|| {
@@ -272,7 +272,7 @@ impl ExecCx {
                     reasons: vec![BlockReason::PolicyMismatch {
                         detail: "task has no trajectory".to_string(),
                     }],
-                    remedies: phlow_flowguard::gate::RemedyPlan::default(),
+                    remedies: phlow_phlowgard::gate::RemedyPlan::default(),
                 })
             })?;
             trajectory
@@ -286,7 +286,7 @@ impl ExecCx {
                         reasons: vec![BlockReason::PolicyMismatch {
                             detail: err.to_string(),
                         }],
-                        remedies: phlow_flowguard::gate::RemedyPlan::default(),
+                        remedies: phlow_phlowgard::gate::RemedyPlan::default(),
                     })
                 })?
         };
@@ -299,14 +299,14 @@ impl ExecCx {
                             detail: "gate allowed the send but no outbound sink is configured"
                                 .to_string(),
                         }],
-                        remedies: phlow_flowguard::gate::RemedyPlan::default(),
+                        remedies: phlow_phlowgard::gate::RemedyPlan::default(),
                     })
                 })?;
                 sink.deliver(destination, &message).map_err(|err| {
                     GateRejection(BlockInfo {
                         digest: String::new(),
                         reasons: vec![BlockReason::PolicyMismatch { detail: err }],
-                        remedies: phlow_flowguard::gate::RemedyPlan::default(),
+                        remedies: phlow_phlowgard::gate::RemedyPlan::default(),
                     })
                 })?;
                 Ok(message)

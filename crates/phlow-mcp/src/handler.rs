@@ -17,7 +17,7 @@
 //! ([`crate::guard`]) refuses `initialize` at the byte level.
 //!
 //! Result shapes preserve the hand-rolled modern path
-//! (FLOWGUARD-MAPPING A8/A9): tool payloads are carried as
+//! (PHLOWGARD-MAPPING A8/A9): tool payloads are carried as
 //! ASCII-escaped JSON text built by [`crate::json_ascii::dumps`]
 //! (GAP-3 option (i): the wire bytes the rose↔phlow seam was
 //! built against), plus `structuredContent`, `isError`, and
@@ -61,7 +61,7 @@ impl<R: McpRuntime + Send + 'static> PhlowHandler<R> {
 }
 
 /// The `_meta` every modern result carries: this server's identity
-/// (FLOWGUARD-MAPPING A9 — the same name/version in discover,
+/// (PHLOWGARD-MAPPING A9 — the same name/version in discover,
 /// list, and call results).
 fn server_info_meta() -> MetaObject {
     let mut meta = MetaObject::new();
@@ -75,7 +75,7 @@ fn server_info_meta() -> MetaObject {
 /// The caller's attention identity in a request's `_meta`: the
 /// clientInfo name. This is the modern branch of the hand-rolled
 /// server's `caller_identity`, and it is the specification
-/// (FLOWGUARD-MAPPING B4): no `_meta` clientInfo → no identity →
+/// (PHLOWGARD-MAPPING B4): no `_meta` clientInfo → no identity →
 /// attention tools fail closed in the domain dispatch.
 fn caller_name(meta: &RequestMetaObject) -> Option<String> {
     meta.client_info().map(|info| info.name)

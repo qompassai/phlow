@@ -348,7 +348,7 @@ fn case_no_integrity_tokens_in_sources() -> Result<CaseReport, DriverError> {
 /// in-memory `Vec<Record>` — "append-only" only as a doc note that a
 /// full queue rejects new requests rather than evicting old decisions;
 /// no persistence, no linking, no sealing key, no verifier. The
-/// flowguard trajectory log (phlow-flowguard/src/event.rs, lib.rs,
+/// phlowgard trajectory log (phlow-phlowgard/src/event.rs, lib.rs,
 /// trajectory.rs) is the same class: an in-memory append-only event
 /// list whose label is a fold of the log — the digests in it bind
 /// single-use approvals to the one action they approve, they do not
@@ -390,9 +390,9 @@ fn case_grow_only_stores_lack_verification() -> Result<CaseReport, DriverError> 
         {
             continue;
         }
-        if hit.contains("crates/phlow-flowguard/") {
+        if hit.contains("crates/phlow-phlowgard/") {
             evidence.push(format!(
-                "classified (flowguard trajectory log — an in-memory append-only event list whose label is a fold; approval digests bind single-use approvals to actions, not log entries; no entry linking, no sealing, no verifier): {hit}"
+                "classified (phlowgard trajectory log — an in-memory append-only event list whose label is a fold; approval digests bind single-use approvals to actions, not log entries; no entry linking, no sealing, no verifier): {hit}"
             ));
             continue;
         }
@@ -590,7 +590,7 @@ struct TaskFailure {
 fn run_inner(_ctx: &Ctx) -> Result<Vec<String>, TaskFailure> {
     let mut evidence = vec![
         "recon: integrity-mechanism vocabulary scan over every crates/*/src — zero hits in the runtime/approval path (entry linking, sealing keys, tamper-evidence journaling all absent there); the only hits are the sanctioned experimental exception (the phlow-autoresearch ledger, Matt's 2026-10-08 ruling)".to_string(),
-        "recon: the grow-only structures that exist in the runtime are not the seam — ConsumedApprovals (phlow-experiment/src/promotion.rs) is replay protection with expiring entries; FusionReceipt.log (phlow-tools/src/solpi/action_fusion.rs) is an in-memory Vec<String>; ApprovalQueue.records (phlow-approval/src/queue.rs) is a bounded in-memory Vec<Record>; the flowguard trajectory log is an in-memory append-only event list whose digests bind single-use approvals, not log entries; the phlow-self-improve stores are append-only bloch rows (capture/escape/lesson/outcome) and the PH-1 outcome row in phlow-runtime is one append-only record per run — neither links or seals entries".to_string(),
+        "recon: the grow-only structures that exist in the runtime are not the seam — ConsumedApprovals (phlow-experiment/src/promotion.rs) is replay protection with expiring entries; FusionReceipt.log (phlow-tools/src/solpi/action_fusion.rs) is an in-memory Vec<String>; ApprovalQueue.records (phlow-approval/src/queue.rs) is a bounded in-memory Vec<Record>; the phlowgard trajectory log is an in-memory append-only event list whose digests bind single-use approvals, not log entries; the phlow-self-improve stores are append-only bloch rows (capture/escape/lesson/outcome) and the PH-1 outcome row in phlow-runtime is one append-only record per run — neither links or seals entries".to_string(),
     ];
     for case in CASES {
         let report = run_case(case).map_err(|e| TaskFailure {

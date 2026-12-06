@@ -19,7 +19,7 @@
 //!   throughout. (The hand-rolled server answered oversize with a
 //!   terminal `-32700` and closed the connection; the fleet's
 //!   drain-and-stay-alive semantics are a deliberate, itemized
-//!   delta — FLOWGUARD-MAPPING A3, accepted by Pax.)
+//!   delta — PHLOWGARD-MAPPING A3, accepted by Pax.)
 //! - a non-object frame → `-32600` (the fleet framing contract)
 //! - notifications (no `id`) are dropped silently and never
 //!   executed — the fleet contract for every migrated server,
@@ -33,7 +33,7 @@
 //!
 //! Two checks live here because the raw frame is the only place
 //! they are visible — the SDK's typed dispatch drops both before
-//! a handler could see them (FLOWGUARD-MAPPING GAP-1/GAP-2):
+//! a handler could see them (PHLOWGARD-MAPPING GAP-1/GAP-2):
 //!
 //! - **Request-id validity.** The hand-rolled server accepted any
 //!   integer id (Python's arbitrary-precision `int`) and rejected
@@ -41,7 +41,7 @@
 //!   `RequestId` is `i64`-bounded, so an out-of-range or malformed
 //!   id is refused here with the server's own `-32600` shape
 //!   (null id) instead of dying inside SDK deserialization.
-//!   Accepting and echoing a >i64 id is the one flowguard
+//!   Accepting and echoing a >i64 id is the one phlowgard
 //!   behavior with no rmcp equivalent (GAP-1 fallback (ii),
 //!   ruled by Pax): refused, never silently mangled.
 //! - **Strict `tools/call` params.** Unknown params keys →

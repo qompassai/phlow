@@ -389,7 +389,7 @@ fn case_decompose_vocabulary_absent() -> Result<CaseReport, DriverError> {
 /// appears without them in the runtime codebase), or it is the
 /// autoresearch proposer binding — the experimental crate's consumer
 /// of the planner specialist, classified by its `Proposer` binding.
-/// The flowguard policy docs use `agent:planner` as an illustrative
+/// The phlowgard policy docs use `agent:planner` as an illustrative
 /// audience-label example (a label vocabulary mention, not a role and
 /// not a routine), and the runtime multiagent session loop describes
 /// its SessionAgent implementations as planner-driven (the planner
@@ -444,10 +444,10 @@ fn case_planner_is_role_not_routine() -> Result<CaseReport, DriverError> {
         // revokes it).
         let is_proposer_binding =
             file.contains("phlow-autoresearch/src/") && text.contains("Proposer");
-        // The flowguard policy docs name `agent:planner` only as an
+        // The phlowgard policy docs name `agent:planner` only as an
         // example audience label — vocabulary, not a role binding.
         let is_label_example =
-            file.contains("phlow-flowguard/src/") && text.contains("agent:planner");
+            file.contains("phlow-phlowgard/src/") && text.contains("agent:planner");
         // The runtime multiagent session loop: the planner ROLE drives
         // a SessionAgent's step choices ("planner-driven in
         // production"); the orchestrator owns the loop and no subgoal
@@ -466,7 +466,7 @@ fn case_planner_is_role_not_routine() -> Result<CaseReport, DriverError> {
             && text.contains("hands the rendered card to the planner as run");
         if is_label_example && !has_decompose {
             evidence.push(format!(
-                "classified label example (the planner token is an illustrative audience label in the flowguard policy docs — not a role, not a routine; no decomposition vocabulary): {file}"
+                "classified label example (the planner token is an illustrative audience label in the phlowgard policy docs — not a role, not a routine; no decomposition vocabulary): {file}"
             ));
         } else if is_multiagent_driver && !has_decompose {
             evidence.push(format!(

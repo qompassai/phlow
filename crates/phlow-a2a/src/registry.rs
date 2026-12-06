@@ -19,9 +19,9 @@
 
 use std::collections::HashMap;
 
-use phlow_flowguard::event::ProposedAction;
-use phlow_flowguard::gate::{BlockInfo, Decision};
-use phlow_flowguard::trajectory::Trajectory;
+use phlow_phlowgard::event::ProposedAction;
+use phlow_phlowgard::gate::{BlockInfo, Decision};
+use phlow_phlowgard::trajectory::Trajectory;
 
 use crate::AGENTS_MAX;
 use crate::client::{A2aClient, A2aError, ClientConfig};

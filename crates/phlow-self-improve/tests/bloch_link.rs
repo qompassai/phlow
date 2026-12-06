@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use phlow_flowguard::label::{LabelSnapshot, ReaderSet};
+use phlow_phlowgard::label::{LabelSnapshot, ReaderSet};
 use phlow_self_improve::capture::CaptureStore;
 use phlow_self_improve::export::{ExportScope, export_outcomes, intake_object};
 use phlow_self_improve::outcome::{OutcomeStore, RunOutcome, VerificationStrength};

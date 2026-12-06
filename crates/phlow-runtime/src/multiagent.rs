@@ -15,7 +15,7 @@
 //!   [`Event::FocusSwitched`] in its trajectory log — or ends
 //!   `Deferred`. Two sessions never unknowingly work the same top
 //!   target.
-//! - **The flow gate** (`phlow-flowguard`): every session carries
+//! - **The flow gate** (`phlow-phlowgard`): every session carries
 //!   its own trajectory; every tool call and every message is
 //!   proposed to the gate and decided from the log alone. Blocks run
 //!   the configured remedies (sanitize, authority approval,
@@ -43,19 +43,19 @@
 //! Bounds: [`SESSIONS_MAX`] sessions per run, [`STEPS_MAX`] steps
 //! per session, [`DELEGATE_DEPTH_MAX`] delegation depth,
 //! [`CHILDREN_MAX`] children per session. Everything else is the
-//! flowguard and attention crates' own bounds.
+//! phlowgard and attention crates' own bounds.
 //!
-//! [`Event::FocusSwitched`]: phlow_flowguard::event::Event::FocusSwitched
+//! [`Event::FocusSwitched`]: phlow_phlowgard::event::Event::FocusSwitched
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, mpsc};
 
 use phlow_attention::{Decision as AttentionDecision, Focus, FocusBoard, Snapshot, TargetId};
 use phlow_editor::EditorTransport;
-use phlow_flowguard::event::{Event, JoinSpec, ProposedAction};
-use phlow_flowguard::gate::{BlockInfo, Decision, RemedyOption, apply_sanitizer};
-use phlow_flowguard::label::{LabelDelta, LabelSnapshot};
-use phlow_flowguard::{Policy, Trajectory};
+use phlow_phlowgard::event::{Event, JoinSpec, ProposedAction};
+use phlow_phlowgard::gate::{BlockInfo, Decision, RemedyOption, apply_sanitizer};
+use phlow_phlowgard::label::{LabelDelta, LabelSnapshot};
+use phlow_phlowgard::{Policy, Trajectory};
 use phlow_llm::LlmTransport;
 use serde_json::{Value, json};
 
@@ -533,7 +533,7 @@ fn service_loop(
                     tool: tool.clone(),
                     args: args.clone(),
                 };
-                let value = match phlow_flowguard::decide(&policy, &log, &action) {
+                let value = match phlow_phlowgard::decide(&policy, &log, &action) {
                     Decision::Allow(_) => dispatcher.dispatch(&agent_id, &tool, &args),
                     Decision::Block(info) => json!({
                         "error": "flow gate blocked at dispatch",
@@ -1150,10 +1150,10 @@ fn gated_send(
     };
     let decision = state.trajectory.propose(&action).map_err(|err| BlockInfo {
         digest: String::new(),
-        reasons: vec![phlow_flowguard::gate::BlockReason::PolicyMismatch {
+        reasons: vec![phlow_phlowgard::gate::BlockReason::PolicyMismatch {
             detail: err.to_string(),
         }],
-        remedies: phlow_flowguard::gate::RemedyPlan::default(),
+        remedies: phlow_phlowgard::gate::RemedyPlan::default(),
     })?;
     let info = match decision {
         Decision::Allow(_) => return route_message(shared, state, destination, text),
@@ -1218,10 +1218,10 @@ fn route_message(
     if let Some(target) = destination.strip_prefix("agent:") {
         let snapshot = state.trajectory.snapshot().map_err(|err| BlockInfo {
             digest: String::new(),
-            reasons: vec![phlow_flowguard::gate::BlockReason::PolicyMismatch {
+            reasons: vec![phlow_phlowgard::gate::BlockReason::PolicyMismatch {
                 detail: err.to_string(),
             }],
-            remedies: phlow_flowguard::gate::RemedyPlan::default(),
+            remedies: phlow_phlowgard::gate::RemedyPlan::default(),
         })?;
         if let Ok(mut inboxes) = shared.inboxes.lock()
             && let Some(queue) = inboxes.get_mut(target)
@@ -1303,7 +1303,7 @@ impl SessionAgent for ScriptAgent {
 mod tests {
     use super::*;
     use phlow_attention::{SaliencyInput, Snapshot};
-    use phlow_flowguard::label::ReaderSet;
+    use phlow_phlowgard::label::ReaderSet;
     use std::sync::Barrier;
 
     const POLICY: &str = r#"

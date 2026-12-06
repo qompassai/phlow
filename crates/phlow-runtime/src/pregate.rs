@@ -18,7 +18,7 @@
 //!
 //! Hard boundary: the gate advises *dispatch routing only*. It is
 //! structurally unable to grant permission — this module imports no
-//! permission surface (no `phlow-flowguard`, no `phlow-approval`),
+//! permission surface (no `phlow-phlowgard`, no `phlow-approval`),
 //! [`PreGateRoute`] has no allow/deny variant, and nothing here is
 //! consulted by any authorization path. A high score never widens the
 //! run's scope; a low score never blocks permitted work outright (a

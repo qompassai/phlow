@@ -91,7 +91,7 @@ impl CallOutcome {
 /// The board is shareable with the runtime's dispatch gate via
 /// [`McpServer::set_attention_board`], so foci published through
 /// the tools and the gate's `decide()` re-runs see ONE board
-/// (FLOWGUARD-MAPPING B4).
+/// (PHLOWGARD-MAPPING B4).
 pub struct McpServer<R: McpRuntime> {
     runtime: R,
     /// The joint-attention coordination board. Shareable with the

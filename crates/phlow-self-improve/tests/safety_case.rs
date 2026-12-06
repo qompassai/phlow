@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use phlow_flowguard::label::{LabelSnapshot, ReaderSet};
+use phlow_phlowgard::label::{LabelSnapshot, ReaderSet};
 use phlow_self_improve::capture::CaptureStore;
 use phlow_self_improve::capture::LessonCapture;
 use phlow_self_improve::divergence::{DivergenceStore, PlanDivergence};
@@ -387,7 +387,7 @@ fn labelled_row(run_id: &str, status: &str, strength: VerificationStrength) -> R
 
 #[test]
 fn capture_lane_comes_from_the_trajectory_never_the_row() {
-    // PH-7: the capture's lane labels are derived from flowguard's
+    // PH-7: the capture's lane labels are derived from phlowgard's
     // trajectory label inside the capture. The outcome row's own
     // labels (here claiming general/sfw) never decide the lane,
     // and there is no caller-asserted lane to supply.

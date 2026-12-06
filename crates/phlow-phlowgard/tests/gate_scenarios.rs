@@ -7,10 +7,10 @@
 
 use std::sync::Arc;
 
-use phlow_flowguard::event::{Event, JoinSpec, ProposedAction};
-use phlow_flowguard::gate::{BlockReason, Decision, RemedyOption};
-use phlow_flowguard::label::LabelDelta;
-use phlow_flowguard::{Policy, Trajectory};
+use phlow_phlowgard::event::{Event, JoinSpec, ProposedAction};
+use phlow_phlowgard::gate::{BlockReason, Decision, RemedyOption};
+use phlow_phlowgard::label::LabelDelta;
+use phlow_phlowgard::{Policy, Trajectory};
 use serde_json::json;
 
 const POLICY: &str = r#"
@@ -530,7 +530,7 @@ fn sanitize_remedy_relabels_the_payload_and_the_retry_passes() {
     // Execute the remedy: sanitize, record it, retry. The payload is
     // reduced to its text part and the retry passes under the
     // sanitizer's declared result label…
-    let sanitized = phlow_flowguard::apply_sanitizer(
+    let sanitized = phlow_phlowgard::apply_sanitizer(
         trajectory.policy(),
         "scrub",
         &json!({ "parts": [{ "text": "summary" }, { "file": "raw.bin" }] }),
@@ -582,9 +582,9 @@ fn same_log_same_decision_and_fold_is_order_stable() {
     ];
     let second = vec![first[0].clone(), first[2].clone(), first[1].clone()];
     let action = email("cfo@example.com");
-    let one = phlow_flowguard::decide(&p, &first, &action);
-    let two = phlow_flowguard::decide(&p, &first, &action);
-    let reordered = phlow_flowguard::decide(&p, &second, &action);
+    let one = phlow_phlowgard::decide(&p, &first, &action);
+    let two = phlow_phlowgard::decide(&p, &first, &action);
+    let reordered = phlow_phlowgard::decide(&p, &second, &action);
     assert_eq!(one, two, "same log must decide identically");
     assert_eq!(one, reordered, "independent joins commute");
 }

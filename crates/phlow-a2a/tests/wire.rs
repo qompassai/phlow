@@ -16,7 +16,7 @@ use phlow_a2a::types::{
     AgentCapabilities, AgentCard, AgentInterface, AgentSkill, Artifact, ListTasksParams, Message,
     Part, Role, SendStreamingResponse, TaskState,
 };
-use phlow_flowguard::Policy;
+use phlow_phlowgard::Policy;
 
 // ---------------------------------------------------------------------
 // Test doubles.
@@ -522,13 +522,13 @@ delta = { audience = ["self"] }
         })
         .expect("register");
 
-    let mut clean = phlow_flowguard::Trajectory::new(policy.clone());
+    let mut clean = phlow_phlowgard::Trajectory::new(policy.clone());
     let tasked = registry
         .send_task(&mut clean, "echo", &Message::text("m1", "hello out there"))
         .expect("clean send is allowed");
     assert_eq!(tasked.status.state, TaskState::Completed);
 
-    let mut tainted = phlow_flowguard::Trajectory::new(policy);
+    let mut tainted = phlow_phlowgard::Trajectory::new(policy);
     tainted.record_read("file:secret").expect("read");
     let blocked = registry.send_task(
         &mut tainted,

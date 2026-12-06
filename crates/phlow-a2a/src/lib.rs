@@ -15,7 +15,7 @@
 //!   operations, running an embedder-supplied executor per task.
 //! - [`client`]: a synchronous client for tasking external agents.
 //! - [`registry`]: external agents as policy destinations — sending
-//!   to one is a flow-gated action, decided by `phlow-flowguard`
+//!   to one is a flow-gated action, decided by `phlow-phlowgard`
 //!   before any bytes move.
 //!
 //! The server is a hand-rolled `std::net` listener (thread per

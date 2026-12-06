@@ -161,7 +161,7 @@ is enforced structurally, not by caller discipline:
 
 - **Derived, never asserted.** The capture API takes no lane
   parameter. The lane is derived inside the capture from the
-  run's flowguard trajectory label (`LabelSnapshot`): a public
+  run's phlowgard trajectory label (`LabelSnapshot`): a public
   trajectory (`ReaderSet::All`) captures `general`/`sfw`;
   anything narrower — or no trajectory at all — fails closed to
   `restricted`/`nsfw`. The outcome row's own labels are never
@@ -256,7 +256,7 @@ a mapping with refusals, not a copy:
 
 - **Lane from the capture, never the caller.** The exported
   `origin_lane`/`content_label` come from the run's PH-7 capture,
-  where they were derived from the flowguard trajectory — the
+  where they were derived from the phlowgard trajectory — the
   export API has no lane parameter, and the outcome row's
   placeholder labels are never read. A capture whose lane is
   outside bloch's vocabulary (`general`/`restricted`) is refused

@@ -5,6 +5,15 @@ All notable changes to phlow are documented here. Format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Rename (Owner ruling 2026-12-06): the authorization-gate crate
+  `phlow-flowguard` is now `phlow-phlowgard` (library `phlow_phlowgard`),
+  and the component is referred to as **phlowgard** throughout the
+  tree. The `FLOWGUARD-MAPPING` spec labels in phlow-mcp are now
+  `PHLOWGARD-MAPPING`. Entries below this one keep the name as it
+  was written at the time.
+
 ## [0.1.3] - 2026-12-02
 
 ### Fixed

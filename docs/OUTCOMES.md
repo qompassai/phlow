@@ -89,7 +89,7 @@ being converted from characters), `skills` from PH-8, and
 field stays honestly empty).
 
 Two joins make the record lawful. The **lane** comes from the
-run's PH-7 capture — derived there from the flowguard trajectory,
+run's PH-7 capture — derived there from the phlowgard trajectory,
 never asserted by the export's caller and never read from the
 row's placeholder labels; a run with no capture, or a capture
 whose lane is outside bloch's vocabulary, is refused, never

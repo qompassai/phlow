@@ -27,7 +27,7 @@
 //! ## Lane law at export
 //!
 //! The labels come from the run's PH-7 capture — derived inside
-//! the capture from the run's flowguard trajectory label — never
+//! the capture from the run's phlowgard trajectory label — never
 //! from the outcome row's own labels (runtime rows carry the
 //! placeholders `phlow` / `nsfw`) and never from the caller: the
 //! export API has no lane parameter. A run with no capture has no
@@ -219,7 +219,7 @@ pub fn intake_object(
         None => "none".to_owned(),
     };
     let evidence = format!(
-        "phlow PH-7 capture: flowguard trajectory audience={}, readers={}, trust={}; \
+        "phlow PH-7 capture: phlowgard trajectory audience={}, readers={}, trust={}; \
          lane derived inside the capture from the trajectory label, never caller-asserted",
         capture.trajectory_audience,
         readers,
@@ -561,7 +561,7 @@ mod tests {
     use super::*;
     use crate::capture::{CaptureStore, lane_labels_for_trajectory};
     use crate::outcome::{OutcomeStore, RunOutcome, VerificationStrength};
-    use phlow_flowguard::label::{LabelSnapshot, ReaderSet};
+    use phlow_phlowgard::label::{LabelSnapshot, ReaderSet};
 
     fn temp_dir(prefix: &str) -> std::path::PathBuf {
         use std::sync::atomic::{AtomicU64, Ordering};

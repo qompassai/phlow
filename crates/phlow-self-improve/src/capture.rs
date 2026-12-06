@@ -1,12 +1,12 @@
 //! Lesson capture (PH-7): a finished run becomes a labelled lesson
-//! record for bloch, with the lane decided by flowguard's own
+//! record for bloch, with the lane decided by phlowgard's own
 //! trajectory label — never by the caller, and never by the outcome
 //! row's own labels.
 //!
 //! ## The lane rule (the package's gate, verbatim)
 //!
 //! The capture API takes no lane parameter. Given the run's
-//! flowguard trajectory label — a [`LabelSnapshot`], flowguard's
+//! phlowgard trajectory label — a [`LabelSnapshot`], phlowgard's
 //! handoff type, carrying the audience the run's data ended under
 //! and the trust rank it ran at — the lane is derived inside:
 //!
@@ -55,7 +55,7 @@
 //! no path in this module applies a capture anywhere: bloch pulls
 //! (its BL-3 intake reconciles per lane); phlow does not push.
 
-use phlow_flowguard::label::{LabelSnapshot, ReaderSet};
+use phlow_phlowgard::label::{LabelSnapshot, ReaderSet};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::SelfImproveError;

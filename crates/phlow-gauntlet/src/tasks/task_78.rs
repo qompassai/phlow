@@ -338,11 +338,11 @@ fn case_no_snapshot_revision_cache() -> Result<CaseReport, DriverError> {
     // snapshot frames (the phlow-attention common-ground frame
     // for joint-attention alignment, with its phlow-mcp tool
     // surface and phlow-config vocabulary — not model data),
-    // flowguard label snapshots (a LabelSnapshot is a trajectory's
+    // phlowgard label snapshots (a LabelSnapshot is a trajectory's
     // label value captured at a handoff boundary — policy data, not
     // model data), a2a task snapshots (the A2A protocol's Task state
     // returned by a peer — protocol data, not model data),
-    // self-improve capture snapshots (a capture carries flowguard's
+    // self-improve capture snapshots (a capture carries phlowgard's
     // LabelSnapshot as run evidence — the same label-snapshot sense
     // — and its check-validation prose names escaped/fixed source
     // revisions, not model revisions) — plus the gauntlet harness's
@@ -361,7 +361,7 @@ fn case_no_snapshot_revision_cache() -> Result<CaseReport, DriverError> {
         "phlow-attention",
         "phlow-config",
         "phlow-mcp",
-        "phlow-flowguard",
+        "phlow-phlowgard",
         "phlow-a2a",
         "phlow-self-improve",
     ];

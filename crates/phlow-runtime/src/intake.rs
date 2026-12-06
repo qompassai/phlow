@@ -21,7 +21,7 @@
 //! Layering: this gate is task-level and pre-run. It does not replace the
 //! per-call permission gates that stay upstream of it — operator-approved
 //! checks (`phlow-checks`) still verify work during a run, `phlow-approval`
-//! still admits individual tool calls, and flowguard still gates flows.
+//! still admits individual tool calls, and phlowgard still gates flows.
 //! Intake decides whether a task may be dispatched at all, and under what
 //! bounds; the existing gates keep deciding everything after that.
 

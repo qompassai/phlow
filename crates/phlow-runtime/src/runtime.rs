@@ -49,7 +49,7 @@ pub const BEST_OF_K_MAX: u32 = 8;
 /// artifact (plan / verdict) before the runtime fires the watchdog: it
 /// injects the closing instruction and closes tool access for the rest of
 /// the run, so the role can only answer in text. Liveness only; the
-/// flowguard `decide()` gate is untouched.
+/// phlowgard `decide()` gate is untouched.
 ///
 /// The default is evidence-set, not round: in the rung-1 live S2 run
 /// (max_iterations = 6) spontaneous artifacts arrived after at most five
@@ -2609,7 +2609,7 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
         }
         // PH-7: the run's lesson capture for bloch rides beside the
         // outcome row too. The main planner→coder→reviewer loop
-        // folds no flowguard trajectory (trajectories exist only in
+        // folds no phlowgard trajectory (trajectories exist only in
         // the multi-agent session path, which writes no PH-1 rows),
         // so the capture is taken with no trajectory evidence and
         // lands in the restricted lane by the fail-closed rule —

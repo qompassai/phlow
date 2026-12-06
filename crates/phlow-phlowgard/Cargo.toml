@@ -1,5 +1,5 @@
 [package]
-name = "phlow-flowguard"
+name = "phlow-phlowgard"
 version = "0.1.0"
 edition = "2024"
 description = "OpenAPPA-style flow security for phlow: audience x trust labels, monotone by construction, a deterministic pre-dispatch gate over an append-only event log, declarative TOML policy, and machine-readable remedy plans"
@@ -7,7 +7,7 @@ license = "Apache-2.0"
 repository = "https://github.com/qompassai/phlow"
 
 [lib]
-name = "phlow_flowguard"
+name = "phlow_phlowgard"
 path = "src/lib.rs"
 
 [dependencies]

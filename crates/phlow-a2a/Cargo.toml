@@ -2,7 +2,7 @@
 name = "phlow-a2a"
 version = "0.1.0"
 edition = "2024"
-description = "Agent2Agent (A2A) protocol v1.0 interop for phlow: Agent Cards, the task lifecycle, a bounded loopback-first JSON-RPC server and client, every inbound and outbound flow gated by phlow-flowguard"
+description = "Agent2Agent (A2A) protocol v1.0 interop for phlow: Agent Cards, the task lifecycle, a bounded loopback-first JSON-RPC server and client, every inbound and outbound flow gated by phlow-phlowgard"
 license = "Apache-2.0"
 repository = "https://github.com/qompassai/phlow"
 
@@ -14,9 +14,9 @@ path = "src/lib.rs"
 # phlow-attention: the shared coordination board an A2A server can
 # publish focus to (and the MultiAgent runtime consumes).
 phlow-attention = { path = "../phlow-attention" }
-# phlow-flowguard: the flow gate every inbound and outbound A2A
+# phlow-phlowgard: the flow gate every inbound and outbound A2A
 # message passes through.
-phlow-flowguard = { path = "../phlow-flowguard" }
+phlow-phlowgard = { path = "../phlow-phlowgard" }
 # serde: the A2A wire shapes are serde structures end to end.
 serde = { version = "1", features = ["derive"] }
 # serde_json: JSON-RPC framing and card/message (de)serialisation.

@@ -39,8 +39,8 @@
 //! - Loopback only: the bind is `127.0.0.1:<port>` and no bearer
 //!   tokens are configured; the crate refuses non-loopback binds
 //!   without tokens, so this face cannot bind externally.
-//! - No flowguard policy is configured (the operator config has no
-//!   flowguard policy source), so trajectories are off and gated
+//! - No phlowgard policy is configured (the operator config has no
+//!   phlowgard policy source), so trajectories are off and gated
 //!   outbound sends refuse by name — fail-closed; this executor
 //!   makes no outbound sends in any case.
 //! - The runtime's joint-attention board is shared with the
