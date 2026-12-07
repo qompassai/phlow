@@ -24,7 +24,10 @@
 //!   `toggle_set`): spec-declared composite manipulations the driver
 //!   performs mechanically under bounded budgets, with the measurement
 //!   package (recorded ledger, dual model/system scoring, ablation)
-//!   built into the same module. Assists never judge; [`decide`] does.
+//!   built into the same module. A declaration may carry hierarchy
+//!   preconditions, judged by the gate at admission against the
+//!   driver's snapshot of the live UI. Assists never judge;
+//!   [`decide`] does.
 //!
 //! The library does no I/O. `phlow-gui-driver` (adb + vLLM HTTP) and
 //! `phlow-gui-replay` (loop-breaker controls over recorded traces) are the

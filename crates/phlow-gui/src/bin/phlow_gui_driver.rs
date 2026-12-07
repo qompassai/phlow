@@ -30,7 +30,13 @@
 //!    switch's row label is checked against it before any tap, and a
 //!    mismatch — or an unreadable label — ends the composite with no
 //!    tap emitted. The on-screen label is a check input only; it can
-//!    veto a tap, never supply a parameter. `--no-assists` runs any assisted spec with
+//!    veto a tap, never supply a parameter. A declaration may also
+//!    carry hierarchy preconditions (`requires`): the gate then
+//!    admits an invocation only while the live hierarchy — dumped
+//!    by the driver at invocation time — satisfies every declared
+//!    atom, refusing by name, with the atom and the observed
+//!    hierarchy in the step record, while one fails. A precondition
+//!    can veto an assist, never steer one. `--no-assists` runs any assisted spec with
 //!    the gate refusing every invocation — the unassisted ablation.
 //!    Every result record carries its scoring label: assisted runs are
 //!    a *system* metric, unassisted runs the *model* metric.
@@ -44,8 +50,9 @@
 use base64::Engine;
 use phlow_gui::action::{Action, ScrollDirection};
 use phlow_gui::assist::{
-    Admission, AssistGate, AssistKind, AssistLedger, AssistOutcome, DeclaredAssist, LedgerEntry,
-    check_label, evaluate_outcome,
+    Admission, AssistGate, AssistKind, AssistLedger, AssistOutcome, DeclaredAssist, HierarchyNode,
+    HierarchySnapshot, LedgerEntry, PreconditionVerdict, check_label, check_precondition,
+    evaluate_outcome,
 };
 use phlow_gui::decide::{Claim, FinalVerdict, Observation, decide};
 use phlow_gui::loopbreak::LoopBreaker;
@@ -423,14 +430,21 @@ fn switch_rows(xml: &str) -> Vec<SwitchRow> {
     out
 }
 
+/// Dump the live UI hierarchy XML: the driver's one perception
+/// channel for declared-control work, shared by the assist locates
+/// and the admission snapshot.
+fn dump_hierarchy() -> Result<String, String> {
+    adb_ok(&["shell", "uiautomator", "dump", "/sdcard/phlow-gui-ui.xml"])?;
+    adb_text(&["exec-out", "cat", "/sdcard/phlow-gui-ui.xml"])
+}
+
 /// Locate every Switch on the current screen, with its row label
 /// (one sub-step). `Ok(None)` means the bound was already spent.
 fn assist_locate_switches(subs: &mut SubSteps) -> Result<Option<Vec<SwitchRow>>, String> {
     if !subs.has_room() {
         return Ok(None);
     }
-    adb_ok(&["shell", "uiautomator", "dump", "/sdcard/phlow-gui-ui.xml"])?;
-    let xml = adb_text(&["exec-out", "cat", "/sdcard/phlow-gui-ui.xml"])?;
+    let xml = dump_hierarchy()?;
     let rows = switch_rows(&xml);
     subs.push(serde_json::json!({
         "op": "locate",
@@ -447,8 +461,7 @@ fn assist_locate(class: &str, subs: &mut SubSteps) -> Result<Option<Vec<[i64; 4]
     if !subs.has_room() {
         return Ok(None);
     }
-    adb_ok(&["shell", "uiautomator", "dump", "/sdcard/phlow-gui-ui.xml"])?;
-    let xml = adb_text(&["exec-out", "cat", "/sdcard/phlow-gui-ui.xml"])?;
+    let xml = dump_hierarchy()?;
     let bounds = find_widget_bounds(&xml, class);
     subs.push(serde_json::json!({
         "op": "locate",
@@ -605,6 +618,44 @@ fn assist_invocation(action: &Action) -> Option<(AssistKind, String)> {
         Action::AssistToggleSet { assist } => Some((AssistKind::ToggleSet, assist.clone())),
         _ => None,
     }
+}
+
+/// The admission-time view of the hierarchy: the same dump the
+/// locates read, reduced to the node facts precondition atoms
+/// judge (class and label candidates — never bounds: a
+/// precondition proves a state exists; it does not locate
+/// anything).
+fn hierarchy_snapshot(xml: &str) -> HierarchySnapshot {
+    HierarchySnapshot {
+        nodes: parse_nodes(xml)
+            .into_iter()
+            .map(|n| HierarchyNode {
+                class: n.class,
+                text: n.text,
+                content_desc: n.content_desc,
+            })
+            .collect(),
+    }
+}
+
+/// The step record's precondition entry: what the declaration
+/// required and what the check judged over the live snapshot, for
+/// admitted and refused invocations alike — the offered-set
+/// evidence in the driver's own log. Called only for declarations
+/// that carry `requires`, so the verdict is never `NotDeclared`.
+fn precondition_json(decl: &DeclaredAssist, snap: &HierarchySnapshot) -> serde_json::Value {
+    let (satisfied, failing) = match check_precondition(decl, snap) {
+        PreconditionVerdict::Satisfied | PreconditionVerdict::NotDeclared => (true, None),
+        PreconditionVerdict::Unsatisfied { atom, observed } => (
+            false,
+            Some(serde_json::json!({"atom": atom, "observed": observed})),
+        ),
+    };
+    serde_json::json!({
+        "declared": decl.requires.iter().map(|a| a.describe()).collect::<Vec<_>>(),
+        "satisfied": satisfied,
+        "failing": failing,
+    })
 }
 
 /// The scoring label every result record carries (measurement package
@@ -845,7 +896,24 @@ fn run(cfg: &Config, spec: &TaskSpec) -> Result<Outcome, String> {
 
         // Assist invocation: the gate judges it before anything runs.
         if let Some((kind, assist_id)) = assist_invocation(&action) {
-            match gate.admit(kind, &assist_id) {
+            // A declaration carrying hierarchy preconditions is
+            // judged against the live hierarchy: the driver dumps
+            // it now and hands the snapshot to the gate, which
+            // refuses the invocation by name while any declared
+            // atom fails. Declarations without preconditions never
+            // trigger the dump — their admission is exactly the
+            // pre-mechanism path.
+            let declared = spec
+                .assist_policy
+                .as_ref()
+                .and_then(|p| p.lookup(&assist_id));
+            let snapshot = match &declared {
+                Some(decl) if !decl.requires.is_empty() => {
+                    Some(hierarchy_snapshot(&dump_hierarchy()?))
+                }
+                _ => None,
+            };
+            match gate.admit(kind, &assist_id, snapshot.as_ref()) {
                 Admission::Refused(reason) => {
                     // Recorded by name, never executed; the run
                     // continues under the ordinary rules.
@@ -858,6 +926,9 @@ fn run(cfg: &Config, spec: &TaskSpec) -> Result<Outcome, String> {
                         sub_steps: 0,
                     });
                     rec["assist_refused"] = serde_json::Value::String(reason);
+                    if let (Some(decl), Some(snap)) = (&declared, &snapshot) {
+                        rec["assist_precondition"] = precondition_json(decl, snap);
+                    }
                     writeln!(log, "{rec}").map_err(|e| format!("log write: {e}"))?;
                     let d = decide(&Observation {
                         predicate_satisfied: spec.success.evaluate(&facts),
@@ -936,6 +1007,9 @@ fn run(cfg: &Config, spec: &TaskSpec) -> Result<Outcome, String> {
                         "sub_step_count": sub_step_count,
                         "outcome": outcome.as_str(),
                     });
+                    if let Some(snap) = &snapshot {
+                        rec["assist"]["precondition"] = precondition_json(&decl, snap);
+                    }
                     rec["predicate_satisfied"] =
                         serde_json::Value::Bool(spec.success.evaluate(&facts));
                     if let Some(hit) = &broken {
@@ -1096,7 +1170,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phlow_gui::assist::LabelCheck;
+    use phlow_gui::assist::{HierarchyPrecondition, LabelCheck};
     use phlow_gui::predicate::Namespace;
 
     /// The Display page of record (post-run census in
@@ -1137,6 +1211,7 @@ mod tests {
             target_value: None,
             range: None,
             expected_label: expected_label.map(str::to_string),
+            requires: Vec::new(),
             max_substeps: 6,
             budget: 2,
         }
@@ -1216,5 +1291,63 @@ mod tests {
             vec![[901, 1661, 1038, 1787]]
         );
         assert!(find_widget_bounds(DARK_THEME_DUMP, "android.widget.SeekBar").is_empty());
+    }
+
+    fn slider_decl_with_requires() -> DeclaredAssist {
+        DeclaredAssist {
+            kind: AssistKind::SliderSet,
+            id: "brightness_200".to_string(),
+            surface: "display_settings".to_string(),
+            ns: Namespace::System,
+            key: "screen_brightness".to_string(),
+            target_readback: "200".to_string(),
+            target_value: Some(200),
+            range: Some((0, 255)),
+            expected_label: None,
+            requires: vec![
+                HierarchyPrecondition::WidgetCountEq {
+                    class: "android.widget.SeekBar".to_string(),
+                    count: 1,
+                },
+                HierarchyPrecondition::NodeLabelled {
+                    label: "Display brightness".to_string(),
+                },
+            ],
+            max_substeps: 10,
+            budget: 3,
+        }
+    }
+
+    #[test]
+    fn hierarchy_snapshot_reads_the_drivers_own_dumps() {
+        // The admission snapshot is built from the same parse the
+        // locates use: the panel-open fixture yields one SeekBar
+        // and its label; the Display page yields neither.
+        let open = hierarchy_snapshot(SEEKBAR_DUMP);
+        assert_eq!(open.count_class("android.widget.SeekBar"), 1);
+        assert!(open.has_label("Display brightness"));
+        let closed = hierarchy_snapshot(DARK_THEME_DUMP);
+        assert_eq!(closed.count_class("android.widget.SeekBar"), 0);
+        assert!(!closed.has_label("Display brightness"));
+    }
+
+    #[test]
+    fn precondition_check_judges_the_panel_open_and_closed() {
+        // The composition the run loop performs at admission: the
+        // declaration's atoms against the snapshot built from the
+        // driver's dump. The open panel satisfies; the Display
+        // page fails on the count atom, named with what was seen.
+        let decl = slider_decl_with_requires();
+        assert_eq!(
+            check_precondition(&decl, &hierarchy_snapshot(SEEKBAR_DUMP)),
+            PreconditionVerdict::Satisfied
+        );
+        match check_precondition(&decl, &hierarchy_snapshot(DARK_THEME_DUMP)) {
+            PreconditionVerdict::Unsatisfied { atom, observed } => {
+                assert!(atom.contains("widget_count_eq"), "{atom}");
+                assert!(observed.contains("= 0"), "{observed}");
+            }
+            other => panic!("expected an unsatisfied verdict, got {other:?}"),
+        }
     }
 }
