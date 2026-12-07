@@ -24,8 +24,9 @@
 //!    decide() judges the end-state after it, as after any action.
 //!    Undeclared or ablated invocations are refused by name, never
 //!    executed; budget exhaustion terminates the run as
-//!    FAIL/assist-budget. A `toggle_set` declaration may also carry
-//!    the label guard (a spec-declared `expected_label`): the located
+//!    FAIL/assist-budget. Every `toggle_set` declaration carries
+//!    the label guard (a spec-declared `expected_label`, required at
+//!    load since W1): the located
 //!    switch's row label is checked against it before any tap, and a
 //!    mismatch — or an unreadable label — ends the composite with no
 //!    tap emitted. The on-screen label is a check input only; it can
@@ -524,14 +525,17 @@ fn assist_slider(
 /// the screen's one Switch and read back, within the sub-step bound.
 /// Zero or several Switches is a recorded miss, not a guess.
 ///
-/// When the declaration carries the label guard
-/// ([`DeclaredAssist::expected_label`]), the located switch must
+/// The declaration carries the label guard
+/// ([`DeclaredAssist::expected_label`]), so the located switch must
 /// prove it is the declared control before any tap is emitted: the
 /// check is its own recorded sub-step, and a mismatch — or a label
 /// that cannot be read — ends the composite there. No tap reaches
 /// the device on a guard refusal, so the wrong control keeps its
-/// state. Without a declared label this composite is the pre-guard
-/// one, sub-step for sub-step.
+/// state. Since W1, load validation refuses a toggle declaration
+/// with no label, so a validated spec always runs the guard; the
+/// unlabelled path remains only as the defensive behaviour for a
+/// directly constructed declaration, sub-step for sub-step the
+/// pre-guard composite.
 fn assist_toggle(
     decl: &DeclaredAssist,
 ) -> Result<(Vec<serde_json::Value>, Option<String>), String> {
@@ -1188,7 +1192,10 @@ mod tests {
         assert!(matches!(check, LabelCheck::Unreadable { .. }), "{check:?}");
         assert!(!check.allows_tap());
         // No declared label: the guard does not run at all — the
-        // pre-guard composite, whatever the row says.
+        // pre-guard composite, whatever the row says. Since W1 this
+        // is unreachable from a validated spec (load refuses it);
+        // the directly constructed declaration pins the defensive
+        // path.
         let rows = switch_rows(DARK_THEME_DUMP);
         let decl = toggle_decl(None);
         assert_eq!(

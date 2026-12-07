@@ -16,7 +16,10 @@ fn load(name: &str) -> TaskSpec {
 
 #[test]
 fn shipped_assisted_v3_spec_loads_and_validates() {
-    let spec = load("v3_assisted.json");
+    // The shipped assisted V3 spec is the guarded one: W1 retired
+    // the original assisted spec to v3_assisted_pre_w1.json (see
+    // the refusal control below).
+    let spec = load("v3_guarded.json");
     spec.validate()
         .unwrap_or_else(|e| panic!("the shipped assisted V3 spec must validate: {e}"));
     // The driver must snapshot both assist targets for their read-backs.
@@ -37,13 +40,27 @@ fn shipped_assisted_v3_spec_loads_and_validates() {
 }
 
 #[test]
-fn guarded_v3_spec_differs_from_the_assisted_spec_only_by_the_guard() {
+fn pre_w1_unlabelled_v3_spec_is_refused_at_load_by_name() {
+    // The planted control for W1 (Owner ruling 2026-12-07): the
+    // pre-ruling assisted V3 spec — the exact spec the V3-ASSISTED
+    // and V3-ABLATION live runs executed, retired byte-identical to
+    // v3_assisted_pre_w1.json — declares its toggle with no
+    // expected_label. Under the ruling it is refused at load, by
+    // name, before any device contact.
+    let spec = load("v3_assisted_pre_w1.json");
+    let err = spec.validate().unwrap_err();
+    assert!(err.contains("adaptive_off"), "{err}");
+    assert!(err.contains("expected_label"), "{err}");
+}
+
+#[test]
+fn guarded_v3_spec_differs_from_the_pre_w1_spec_only_by_the_guard() {
     // The label guard's carrier spec (Owner ruling 2026-12-07,
     // follow-on (a)): same task, same prompt, same end-state, same
-    // cap as the shipped assisted V3 — the toggle declaration gains
+    // cap as the pre-W1 assisted V3 — the toggle declaration gains
     // the expected row label and the sub-step headroom the guard's
     // own sub-step needs. Everything else is leaf-identical.
-    let assisted = load("v3_assisted.json");
+    let assisted = load("v3_assisted_pre_w1.json");
     let guarded = load("v3_guarded.json");
     guarded
         .validate()
@@ -86,7 +103,8 @@ fn spec_naming_a_never_class_assist_target_is_refused_at_load() {
         "assist_policy": {"budget_total": 2, "toggle_set": [{
             "id": "confirm_pay", "surface": "payment_confirmation",
             "ns": "system", "key": "screen_brightness_mode",
-            "target": "0", "max_substeps": 3, "budget": 1
+            "target": "0", "expected_label": "Adaptive brightness",
+            "max_substeps": 3, "budget": 1
         }]}
     }"#;
     let spec: TaskSpec = serde_json::from_str(json).unwrap();
@@ -104,7 +122,8 @@ fn over_budget_declaration_is_refused_at_load_not_clamped() {
         "assist_policy": {"budget_total": 99, "toggle_set": [{
             "id": "adaptive_off", "surface": "display_settings",
             "ns": "system", "key": "screen_brightness_mode",
-            "target": "0", "max_substeps": 3, "budget": 1
+            "target": "0", "expected_label": "Adaptive brightness",
+            "max_substeps": 3, "budget": 1
         }]}
     }"#;
     let spec: TaskSpec = serde_json::from_str(json).unwrap();
@@ -119,7 +138,7 @@ fn ablation_is_the_same_spec_with_the_gate_refusing() {
     // gate, exercised here on the shipped spec's own policy — the
     // ablated gate refuses the very invocations the live gate admits,
     // and consumes no budget doing it.
-    let spec = load("v3_assisted.json");
+    let spec = load("v3_guarded.json");
     let policy = spec.assist_policy.clone().expect("assisted spec");
 
     let mut live = AssistGate::new(Some(policy.clone()), false);

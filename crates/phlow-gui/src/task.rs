@@ -136,7 +136,8 @@ mod tests {
             "assist_policy": {"budget_total": 2, "toggle_set": [{
                 "id": "adaptive_off", "surface": "display_settings",
                 "ns": "system", "key": "screen_brightness_mode",
-                "target": "0", "max_substeps": 3, "budget": 2
+                "target": "0", "expected_label": "Adaptive brightness",
+                "max_substeps": 3, "budget": 2
             }]}
         }"#;
         let spec: TaskSpec = serde_json::from_str(json).unwrap();

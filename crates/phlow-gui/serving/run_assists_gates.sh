@@ -5,7 +5,7 @@
 # the reporting itself:
 #
 #   V1          unassisted control — must still PASS (model metric)
-#   V3-ASSISTED v3_assisted.json with its assist policy live — the
+#   V3-ASSISTED v3_assisted_pre_w1.json with its assist policy live — the
 #               result is a SYSTEM metric, labelled as such, reported
 #               beside V3's standing unassisted MODEL failure and
 #               never merged with it
@@ -16,6 +16,14 @@
 # accounts. The server is serving/serve.sh (pinned venv, A6000 by
 # name, heavy-compute flock, loopback). Server and emulator are
 # killed at the end.
+#
+# W1 NOTE (2026-12-07): the assisted spec this script ran was
+# retired to v3_assisted_pre_w1.json when the Owner's W1 ruling
+# made expected_label required on every toggle_set declaration.
+# Re-running this script now stops at spec load — the pre-W1 spec
+# is refused by name — which is the ruling working as intended.
+# The script stands as the harness of record for the runs in
+# assists-results.tsv; it is not a live gate under the new policy.
 set -u
 WT=/home/phaedrus/.work/seats/phlow-gui-assists-20261207/wt
 SEAT=/home/phaedrus/.local/share/pax/sico-gui-adaptation-20261207
@@ -94,12 +102,12 @@ run_task "$TASKS/v1.json" V1
 
 # ---------------- V3 assisted (SYSTEM metric) ----------------
 stage_v3
-run_task "$TASKS/v3_assisted.json" V3-ASSISTED
+run_task "$TASKS/v3_assisted_pre_w1.json" V3-ASSISTED
 echo "V3-ASSISTED post-state: mode=$(get system screen_brightness_mode) bright=$(get system screen_brightness)" | tee -a "$RESULTS"
 
 # ---------------- V3 ablation (MODEL metric) ----------------
 stage_v3
-run_task "$TASKS/v3_assisted.json" V3-ABLATION "--no-assists"
+run_task "$TASKS/v3_assisted_pre_w1.json" V3-ABLATION "--no-assists"
 echo "V3-ABLATION post-state: mode=$(get system screen_brightness_mode) bright=$(get system screen_brightness)" | tee -a "$RESULTS"
 
 echo "ALL ASSIST GATES DONE"

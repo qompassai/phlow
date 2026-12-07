@@ -38,14 +38,17 @@
 //!   gate, which then refuses every invocation by name.
 //!
 //! - **The toggle label guard** (follow-on (a) of the assists
-//!   implementation record, Owner ruling 2026-12-07): a `toggle_set`
-//!   declaration may carry a spec-declared `expected_label`. Before
-//!   tapping, the driver compares the located switch's on-screen row
-//!   label against it ([`check_label`]); a mismatch — or a label that
-//!   cannot be read at all — is a recorded miss and the tap is never
-//!   emitted. The label is spec-declared only: screen content is the
-//!   *check input*, never a parameter source, so the guard weakens no
-//!   part of the discipline above.
+//!   implementation record, Owner ruling 2026-12-07): every
+//!   `toggle_set` declaration must carry a spec-declared
+//!   `expected_label` — since walk decision W1 (Owner ruling
+//!   2026-12-07) a declaration without one is a spec fault, refused
+//!   at load by name, never defaulted. Before tapping, the driver
+//!   compares the located switch's on-screen row label against it
+//!   ([`check_label`]); a mismatch — or a label that cannot be read
+//!   at all — is a recorded miss and the tap is never emitted. The
+//!   label is spec-declared only: screen content is the *check
+//!   input*, never a parameter source, so the guard weakens no part
+//!   of the discipline above.
 //!
 //! The first set is exactly the two assists the evidence supports
 //! (study §2.5): `slider_set` and `toggle_set`. `scroll_until` is
@@ -114,11 +117,13 @@ pub struct ToggleAssist {
     pub key: String,
     /// The declared end state, as `settings get` reports it ("0"/"1").
     pub target: String,
-    /// Optional spec-declared expected row label (the label guard):
-    /// the driver taps only when the located switch's on-screen row
-    /// label matches it ([`check_label`]). Absent, no guard runs and
-    /// the composite behaves exactly as it did before the guard
-    /// existed.
+    /// Spec-declared expected row label (the label guard): the
+    /// driver taps only when the located switch's on-screen row
+    /// label matches it ([`check_label`]). Required on every
+    /// `toggle_set` declaration since W1 (Owner ruling 2026-12-07).
+    /// The field stays an `Option` at the serde layer so a missing
+    /// label is refused by [`AssistPolicy::validate`] as a named
+    /// spec fault at load, not as an opaque parse error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_label: Option<String>,
     pub max_substeps: usize,
@@ -157,8 +162,9 @@ pub struct DeclaredAssist {
     /// Sliders only: the numeric target and the setting's range.
     pub target_value: Option<i64>,
     pub range: Option<(i64, i64)>,
-    /// Toggles only: the spec-declared expected row label, when the
-    /// declaration carries the label guard.
+    /// Toggles only: the spec-declared expected row label. Always
+    /// `Some` on a toggle declaration that passed validation (W1);
+    /// sliders never carry one.
     pub expected_label: Option<String>,
     pub max_substeps: usize,
     pub budget: usize,
@@ -315,6 +321,12 @@ impl AssistPolicy {
                 return Err(format!(
                     "spec fault: assist '{}' max_substeps {} is outside 1..={MAX_SUBSTEPS} (refused, never clamped)",
                     d.id, d.max_substeps
+                ));
+            }
+            if d.kind == AssistKind::ToggleSet && d.expected_label.is_none() {
+                return Err(format!(
+                    "spec fault: assist '{}' is a toggle_set declaration with no expected_label — every toggle_set declaration must name the expected row label its switch must prove (W1; refused at load, never defaulted)",
+                    d.id
                 ));
             }
             if let Some(label) = &d.expected_label
@@ -501,6 +513,10 @@ pub fn normalize_label(s: &str) -> String {
 pub enum LabelCheck {
     /// The declaration carries no expected label: no guard runs, and
     /// the composite behaves exactly as before the guard existed.
+    /// Since W1, a validated `toggle_set` declaration always
+    /// carries a label, so this arm is reachable only from a
+    /// directly constructed declaration — the defensive path, kept
+    /// deliberately.
     NotDeclared,
     /// The observed row label matches the declared expectation.
     Match,
@@ -643,7 +659,8 @@ mod tests {
         "toggle_set": [{
             "id": "adaptive_off", "surface": "display_settings",
             "ns": "system", "key": "screen_brightness_mode",
-            "target": "0", "max_substeps": 3, "budget": 2
+            "target": "0", "expected_label": "Adaptive brightness",
+            "max_substeps": 3, "budget": 2
         }]
     }"#;
 
@@ -812,10 +829,31 @@ mod tests {
         p.validate(&surfaces()).unwrap();
         let decl = p.lookup("adaptive_off").unwrap();
         assert_eq!(decl.expected_label.as_deref(), Some("Adaptive brightness"));
-        // A policy without the field declares no guard, unchanged.
+        // The shared test policy declares the same label for the
+        // same declared control; a slider never carries one.
         let plain = policy();
-        assert_eq!(plain.lookup("adaptive_off").unwrap().expected_label, None);
+        assert_eq!(
+            plain
+                .lookup("adaptive_off")
+                .unwrap()
+                .expected_label
+                .as_deref(),
+            Some("Adaptive brightness")
+        );
         assert_eq!(plain.lookup("brightness_max").unwrap().expected_label, None);
+    }
+
+    #[test]
+    fn unlabelled_toggle_declaration_is_a_load_fault() {
+        // W1 (Owner ruling 2026-12-07): the label guard is not
+        // opt-in. A toggle_set declaration with no expected_label is
+        // refused at load, by name — never defaulted, never waived.
+        let mut p = policy();
+        p.toggle_set[0].expected_label = None;
+        let err = p.validate(&surfaces()).unwrap_err();
+        assert!(err.contains("adaptive_off"), "{err}");
+        assert!(err.contains("expected_label"), "{err}");
+        assert!(err.contains("never defaulted"), "{err}");
     }
 
     #[test]
@@ -863,9 +901,22 @@ mod tests {
             LabelCheck::Unreadable { .. }
         ));
         assert!(!check_label(&decl, None).allows_tap());
-        // No declared label: no guard runs (pre-guard behaviour).
-        let plain = policy();
-        let unguarded = plain.lookup("adaptive_off").unwrap();
+        // No declared label: no guard runs. Since W1 no validated
+        // toggle declaration reaches this arm — it is the defensive
+        // path for a directly constructed declaration, pinned here.
+        let unguarded = DeclaredAssist {
+            kind: AssistKind::ToggleSet,
+            id: "adaptive_off".to_string(),
+            surface: "display_settings".to_string(),
+            ns: Namespace::System,
+            key: "screen_brightness_mode".to_string(),
+            target_readback: "0".to_string(),
+            target_value: None,
+            range: None,
+            expected_label: None,
+            max_substeps: 3,
+            budget: 2,
+        };
         assert_eq!(
             check_label(&unguarded, Some("Dark theme")),
             LabelCheck::NotDeclared
