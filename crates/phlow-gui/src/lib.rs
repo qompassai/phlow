@@ -20,6 +20,11 @@
 //!   (or pre-existing) end-state is recorded as a false claim.
 //! - [`prompt`] — the vendor harness prompts and the model-output parser.
 //! - [`task`] — the task-spec contract (prompt, step cap, predicates).
+//! - [`assist`] — the declared driver assists (`slider_set`,
+//!   `toggle_set`): spec-declared composite manipulations the driver
+//!   performs mechanically under bounded budgets, with the measurement
+//!   package (recorded ledger, dual model/system scoring, ablation)
+//!   built into the same module. Assists never judge; [`decide`] does.
 //!
 //! The library does no I/O. `phlow-gui-driver` (adb + vLLM HTTP) and
 //! `phlow-gui-replay` (loop-breaker controls over recorded traces) are the
@@ -27,6 +32,7 @@
 //! displays can change a task spec, a predicate, or a verdict.
 
 pub mod action;
+pub mod assist;
 pub mod decide;
 pub mod loopbreak;
 pub mod predicate;
