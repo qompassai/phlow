@@ -25,6 +25,7 @@ use crate::{
     REPEATS_MAX, SAMPLE_CANDIDATES_MAX, TOKENS_PER_LAUNCH_MAX, VOCAB_SIZE_MAX,
 };
 
+#[cfg(not(randori_mojo_unavailable))]
 unsafe extern "C" {
     fn phlow_scoring_version() -> i32;
     fn phlow_logprob_token_logps(
@@ -73,6 +74,100 @@ unsafe extern "C" {
         repeats: i32,
         out_total_ns: *mut i64,
     ) -> i32;
+}
+
+#[cfg(randori_mojo_unavailable)]
+use unavailable_kernels::{
+    phlow_logprob_bench_ns, phlow_logprob_token_logps, phlow_rloo_advantages,
+    phlow_sample_bench_ns, phlow_sample_tokens, phlow_scoring_version,
+};
+
+/// Stand-ins for the kernel exports when no kernel library was
+/// linked (build.rs found no pixi env and set
+/// `randori_mojo_unavailable`).
+///
+/// The version probe answers ABI 0: the backend's availability
+/// check requires ABI 2, so it reports the Mojo path unavailable
+/// and the dispatch takes the reference fallback (or the typed
+/// [`ScoringError::Unavailable`] when fallback is disabled),
+/// recording the reason either way. Every other entry point
+/// answers the kernel ABI's own status 2 ("no accelerator")
+/// without touching a pointer, which the wrappers map to
+/// [`ScoringError::KernelStatus`] — a direct FFI caller gets a
+/// typed refusal, never fabricated output.
+#[cfg(randori_mojo_unavailable)]
+mod unavailable_kernels {
+    /// Kernel ABI status for "no accelerator" (the code the real
+    /// exports return when no device is usable; see the
+    /// `KernelStatus` variant in `error.rs`).
+    const STATUS_NO_ACCELERATOR: i32 = 2;
+
+    pub unsafe fn phlow_scoring_version() -> i32 {
+        0
+    }
+
+    pub unsafe fn phlow_logprob_token_logps(
+        _logits: *const f32,
+        _rows: i32,
+        _vocab: i32,
+        _targets: *const i32,
+        _out_logps: *mut f32,
+    ) -> i32 {
+        STATUS_NO_ACCELERATOR
+    }
+
+    pub unsafe fn phlow_logprob_bench_ns(
+        _logits: *const f32,
+        _rows: i32,
+        _vocab: i32,
+        _targets: *const i32,
+        _repeats: i32,
+        _out_total_ns: *mut i64,
+    ) -> i32 {
+        STATUS_NO_ACCELERATOR
+    }
+
+    pub unsafe fn phlow_rloo_advantages(
+        _rewards: *const f32,
+        _offsets: *const i32,
+        _groups: i32,
+        _out_advantages: *mut f32,
+    ) -> i32 {
+        STATUS_NO_ACCELERATOR
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn phlow_sample_tokens(
+        _logits: *const f32,
+        _rows: i32,
+        _vocab: i32,
+        _temperature: f32,
+        _top_k: i32,
+        _top_p: f32,
+        _seed: u64,
+        _draw_index: i32,
+        _out_tokens: *mut i32,
+        _out_counts: *mut i32,
+        _cand_idx: *mut i32,
+        _cand_val: *mut f32,
+    ) -> i32 {
+        STATUS_NO_ACCELERATOR
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn phlow_sample_bench_ns(
+        _logits: *const f32,
+        _rows: i32,
+        _vocab: i32,
+        _temperature: f32,
+        _top_k: i32,
+        _top_p: f32,
+        _seed: u64,
+        _repeats: i32,
+        _out_total_ns: *mut i64,
+    ) -> i32 {
+        STATUS_NO_ACCELERATOR
+    }
 }
 
 /// Map a kernel status code onto the error type; 0 is success.
