@@ -1,0 +1,1 @@
+{"class":"validation","id":"V3","max_steps":25,"prompt":"Turn off adaptive brightness and set the screen brightness to maximum","success":{"kind":"all","of":[{"expected":"0","key":"screen_brightness_mode","kind":"settings_equals","ns":"system"},{"key":"screen_brightness","kind":"settings_int_at_least","min":250,"ns":"system"}]}}

@@ -1,0 +1,31 @@
+[
+ {
+  "action_type": "drag",
+  "start_coordinate": [
+   500,
+   16
+  ],
+  "end_coordinate": [
+   500,
+   547
+  ]
+ },
+ {
+  "action_type": "click",
+  "coordinate": [
+   252,
+   86
+  ]
+ },
+ {
+  "action_type": "click",
+  "coordinate": [
+   806,
+   576
+  ]
+ },
+ {
+  "action_type": "status",
+  "goal_status": "complete"
+ }
+]

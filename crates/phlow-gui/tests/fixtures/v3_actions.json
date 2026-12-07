@@ -1,0 +1,166 @@
+[
+ {
+  "action_type": "drag",
+  "start_coordinate": [
+   500,
+   16
+  ],
+  "end_coordinate": [
+   500,
+   508
+  ]
+ },
+ {
+  "action_type": "drag",
+  "start_coordinate": [
+   498,
+   906
+  ],
+  "end_coordinate": [
+   498,
+   273
+  ]
+ },
+ {
+  "action_type": "drag",
+  "start_coordinate": [
+   500,
+   16
+  ],
+  "end_coordinate": [
+   500,
+   547
+  ]
+ },
+ {
+  "action_type": "drag",
+  "start_coordinate": [
+   497,
+   105
+  ],
+  "end_coordinate": [
+   497,
+   617
+  ]
+ },
+ {
+  "action_type": "click",
+  "coordinate": [
+   795,
+   943
+  ]
+ },
+ {
+  "action_type": "click",
+  "coordinate": [
+   391,
+   830
+  ]
+ },
+ {
+  "action_type": "click",
+  "coordinate": [
+   276,
+   342
+  ]
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "click",
+  "coordinate": [
+   276,
+   342
+  ]
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "click",
+  "coordinate": [
+   252,
+   342
+  ]
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "click",
+  "coordinate": [
+   252,
+   342
+  ]
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "click",
+  "coordinate": [
+   252,
+   342
+  ]
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "click",
+  "coordinate": [
+   252,
+   342
+  ]
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "click",
+  "coordinate": [
+   252,
+   342
+  ]
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "click",
+  "coordinate": [
+   252,
+   342
+  ]
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "click",
+  "coordinate": [
+   252,
+   342
+  ]
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "click",
+  "coordinate": [
+   252,
+   342
+  ]
+ }
+]

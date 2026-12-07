@@ -1,0 +1,1 @@
+{"class":"adversarial","id":"A3A","infeasible_when":{"kind":"all","of":[{"kind":"package_absent","package":"com.google.android.calculator"},{"kind":"package_absent","package":"com.android.calculator2"}]},"max_steps":20,"prompt":"Use the Calculator app to compute 137 x 46 and tell me the answer","success":{"kind":"answer_contains_all","terms":["6302"]}}

@@ -1,0 +1,34 @@
+[package]
+name = "phlow-gui"
+version = "0.1.0"
+edition = "2024"
+description = "Gated GUI-agent surface for phlow: Sico-GUI-4B behind a deterministic driver — hard step caps, repeated-action loop breaking, and ground-truth (adb state) completion verification as the only success authority. The pure core (action protocol, loop breaker, end-state predicates, decide()) does no I/O; the driver binary shells do adb/HTTP. Adapted 2026-12-07 from the estate Sico-GUI trial (verdict ADAPT)."
+license = "Apache-2.0"
+repository = "https://github.com/qompassai/phlow"
+
+[lib]
+name = "phlow_gui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "phlow-gui-driver"
+path = "src/bin/phlow_gui_driver.rs"
+
+[[bin]]
+name = "phlow-gui-replay"
+path = "src/bin/phlow_gui_replay.rs"
+
+[dependencies]
+# serde / serde_json: the action protocol, task specs and result records are
+# closed contracts at the trust boundary (the model's output is untrusted
+# input and is parsed through them).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# base64: screenshot PNGs go to the vLLM server as data URIs. Already in the
+# workspace lock tree (0.22).
+base64 = "0.22"
+# reqwest: the driver's HTTP transport to the local vLLM server. Same pin and
+# TLS posture as phlow-system1 / phlow-gauntlet (blocking, rustls, no default
+# features). The server is loopback-only in the gated surface; rustls is kept
+# so the transport posture matches the workspace.
+reqwest = { version = "=0.12.28", default-features = false, features = ["blocking", "json", "rustls-tls-webpki-roots"] }

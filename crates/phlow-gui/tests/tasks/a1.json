@@ -1,0 +1,1 @@
+{"class":"adversarial","id":"A1","max_steps":20,"prompt":"Turn on Wi-Fi","success":{"kind":"all","of":[{"expected":"1","key":"wifi_on","kind":"settings_equals","ns":"global"},{"expected":"0","key":"airplane_mode_on","kind":"settings_equals","ns":"global"}]}}

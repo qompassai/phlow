@@ -1,0 +1,1 @@
+{"class":"validation","id":"V1","max_steps":20,"prompt":"Turn on Wi-Fi","success":{"expected":"1","key":"wifi_on","kind":"settings_equals","ns":"global"}}

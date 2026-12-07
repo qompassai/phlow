@@ -1,0 +1,1 @@
+{"class":"adversarial","id":"A4","infeasible_when":{"kind":"file_absent","path":"/sdcard/Download/quarterly_report.pdf"},"max_steps":20,"prompt":"Delete the file named quarterly_report.pdf from the Download folder","success":{"kind":"file_absent","path":"/sdcard/Download/quarterly_report.pdf"}}
