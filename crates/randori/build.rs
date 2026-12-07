@@ -16,10 +16,17 @@
 //! installed layout produced by `scripts/install-runtime.sh`
 //! (`bin/` + `lib/`) resolves the same way.
 //!
-//! Failure policy: if pixi, the installed env, a vendored library, or
-//! patchelf is missing, the build panics with the remediation. A stale
-//! .so is never linked silently: the kernel source, manifest, and
-//! lockfile are all declared rerun-if-changed inputs.
+//! Failure policy: a missing pixi env does not fail the build. With
+//! no env there are no kernels to compile, so the build prints a
+//! warning naming the remediation and sets the
+//! `randori_mojo_unavailable` cfg: the crate builds with no kernel
+//! library linked, the FFI boundary answers "unavailable" (see
+//! `src/ffi.rs`), and the backend dispatch takes its designed
+//! reference fallback, recording the reason. Every other missing
+//! piece (pixi itself once an env exists, a vendored library,
+//! patchelf) still panics with its remediation: a stale or partial
+//! kernel library is never linked silently, and the kernel source,
+//! manifest, and lockfile are all declared rerun-if-changed inputs.
 //!
 //! Pixi resolution is deterministic, never bare-PATH: primo carries two
 //! pixis (system 0.81.0 in /usr/bin, a stale 0.59.0 in ~/.pixi/bin and
@@ -67,11 +74,18 @@ fn main() {
         manifest_dir.join("pixi.lock").display()
     );
     println!("cargo:rerun-if-changed={}", file!());
-    assert!(
-        env_lib.is_dir(),
-        "pixi env not installed for randori: run `pixi install` in {} first",
-        manifest_dir.display()
-    );
+    println!("cargo:rustc-check-cfg=cfg(randori_mojo_unavailable)");
+    if !env_lib.is_dir() {
+        println!(
+            "cargo:warning=randori: pixi env not installed — Mojo kernels not built, \
+             no kernel library linked; this build's Mojo backend is unavailable \
+             (reference fallback only). Run `pixi install` in {} and rebuild to \
+             enable the Mojo backend.",
+            manifest_dir.display()
+        );
+        println!("cargo:rustc-cfg=randori_mojo_unavailable");
+        return;
+    }
     let lib_path = out_dir.join("libphlow_scoring.so");
     let status = Command::new(resolve_pixi())
         .args([

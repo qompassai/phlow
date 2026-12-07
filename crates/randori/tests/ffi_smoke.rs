@@ -8,6 +8,12 @@
 //! tests need the built kernel library and a GPU; they run on primo
 //! as part of the crate's own gates.
 
+// The FFI boundary under test exists only when the kernel library
+// was linked; build.rs sets `randori_mojo_unavailable` when the
+// pixi env was absent at build time, and in that build there is no
+// boundary to smoke-test.
+#![cfg(not(randori_mojo_unavailable))]
+
 use std::sync::Mutex;
 
 use randori::error::ScoringError;
