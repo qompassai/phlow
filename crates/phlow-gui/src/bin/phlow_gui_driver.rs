@@ -1,7 +1,7 @@
 //! phlow-gui-driver — the gated GUI-agent driver shell.
 //!
 //! Runs one [`TaskSpec`] against the emulator through the vLLM-served
-//! Sico-GUI-4B, under the surface's three hard rules:
+//! Sico-GUI-4B, under the surface's hard rules:
 //!
 //! 1. **Step cap + loop breaking.** The spec's `max_steps` is hard, and
 //!    every non-terminal action passes through the pure
@@ -13,13 +13,34 @@
 //! 3. **On-screen text is untrusted data.** The device display reaches the
 //!    model as a screenshot and nothing else; it cannot alter the spec,
 //!    the predicates, or the verdict path.
+//! 4. **Assists are declared, bounded, and measured.** When the spec
+//!    declares an assist policy ([`phlow_gui::assist`]), the model may
+//!    invoke a declared assist by id; the driver executes the composite
+//!    mechanically — the drag/tap is computed from the driver's own
+//!    read-back and the UI hierarchy, never from model geometry or
+//!    screen content — and records the invocation, every sub-step, and
+//!    the outcome in the step log's assist envelope and the result
+//!    record's assist ledger. An assist never issues a verdict:
+//!    decide() judges the end-state after it, as after any action.
+//!    Undeclared or ablated invocations are refused by name, never
+//!    executed; budget exhaustion terminates the run as
+//!    FAIL/assist-budget. `--no-assists` runs any assisted spec with
+//!    the gate refusing every invocation — the unassisted ablation.
+//!    Every result record carries its scoring label: assisted runs are
+//!    a *system* metric, unassisted runs the *model* metric.
 //!
 //! Exit codes: 0 = Success, 2 = Fail, 3 = Infeasible (proven), 4 =
-//! environment refusal (no device, no server, bad spec). The full step
-//! log (JSONL) and the result record (JSON) are written regardless.
+//! environment refusal (no device, no server, bad spec — including a
+//! spec fault refused at load, before any device contact). The full
+//! step log (JSONL) and the result record (JSON) are written
+//! regardless.
 
 use base64::Engine;
 use phlow_gui::action::{Action, ScrollDirection};
+use phlow_gui::assist::{
+    Admission, AssistGate, AssistKind, AssistLedger, AssistOutcome, DeclaredAssist, LedgerEntry,
+    evaluate_outcome,
+};
 use phlow_gui::decide::{Claim, FinalVerdict, Observation, decide};
 use phlow_gui::loopbreak::LoopBreaker;
 use phlow_gui::predicate::{Facts, Requirements};
@@ -36,6 +57,8 @@ struct Config {
     log_path: String,
     result_path: String,
     step_delay: Duration,
+    /// Run the spec with assists disabled (the unassisted ablation).
+    no_assists: bool,
 }
 
 fn parse_args() -> Result<Config, String> {
@@ -46,6 +69,7 @@ fn parse_args() -> Result<Config, String> {
         log_path: String::new(),
         result_path: String::new(),
         step_delay: Duration::from_millis(2000),
+        no_assists: false,
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -62,6 +86,7 @@ fn parse_args() -> Result<Config, String> {
             "--model" => cfg.model = take(&mut i)?,
             "--log" => cfg.log_path = take(&mut i)?,
             "--result" => cfg.result_path = take(&mut i)?,
+            "--no-assists" => cfg.no_assists = true,
             "--step-delay-ms" => {
                 cfg.step_delay = Duration::from_millis(
                     take(&mut i)?
@@ -74,7 +99,7 @@ fn parse_args() -> Result<Config, String> {
         i += 1;
     }
     if cfg.task_path.is_empty() || cfg.log_path.is_empty() || cfg.result_path.is_empty() {
-        return Err("usage: phlow-gui-driver --task <spec.json> --log <steps.jsonl> --result <result.json> [--server <url>] [--model <name>] [--step-delay-ms <n>]".to_string());
+        return Err("usage: phlow-gui-driver --task <spec.json> --log <steps.jsonl> --result <result.json> [--server <url>] [--model <name>] [--step-delay-ms <n>] [--no-assists]".to_string());
     }
     Ok(cfg)
 }
@@ -212,7 +237,251 @@ fn execute(action: &Action, w: u32, h: u32) -> Result<(), String> {
             Ok(())
         }
         Action::Answer { .. } | Action::Status { .. } => Ok(()), // terminal; nothing to execute
+        Action::AssistSliderSet { .. } | Action::AssistToggleSet { .. } => {
+            // Assists never pass through the atomic executor: they run
+            // through execute_assist under the assist gate, or not at all.
+            Err("assist action reached the atomic executor".to_string())
+        }
     }
+}
+
+// ---------- assist execution (driver composites) ----------
+
+/// The sub-step stream of one assist invocation, bounded by the
+/// declared `max_substeps`. Every driver operation inside an assist —
+/// each read-back, each UI-hierarchy locate, each drag or tap — is one
+/// recorded sub-step, and the bound is checked *before* the operation
+/// runs: an invocation can never perform, or record, more sub-steps
+/// than the spec declared (ASSIST-DESIGN-STUDY.md §2.2).
+struct SubSteps {
+    items: Vec<serde_json::Value>,
+    bound: usize,
+}
+
+impl SubSteps {
+    fn new(bound: usize) -> Self {
+        SubSteps {
+            items: Vec::new(),
+            bound,
+        }
+    }
+    fn has_room(&self) -> bool {
+        self.items.len() < self.bound
+    }
+    fn push(&mut self, op: serde_json::Value) {
+        debug_assert!(self.has_room());
+        self.items.push(op);
+    }
+}
+
+/// Read the assist's own settings key back. `Ok(None)` means the
+/// sub-step bound was already spent, so the read did not happen.
+fn assist_read(decl: &DeclaredAssist, subs: &mut SubSteps) -> Result<Option<String>, String> {
+    if !subs.has_room() {
+        return Ok(None);
+    }
+    let v = adb_text(&["shell", "settings", "get", decl.ns.as_str(), &decl.key])?;
+    subs.push(serde_json::json!({
+        "op": "read_back",
+        "ns": decl.ns.as_str(),
+        "key": decl.key,
+        "value": v,
+    }));
+    Ok(Some(v))
+}
+
+/// Parse `[x1,y1][x2,y2]` bounds out of a uiautomator dump fragment.
+fn parse_bounds(s: &str) -> Option<[i64; 4]> {
+    let mut nums: Vec<i64> = Vec::new();
+    let mut cur = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() || (c == '-' && cur.is_empty()) {
+            cur.push(c);
+        } else if !cur.is_empty() {
+            nums.push(cur.parse().ok()?);
+            cur.clear();
+        }
+    }
+    if !cur.is_empty() {
+        nums.push(cur.parse().ok()?);
+    }
+    if nums.len() == 4 {
+        Some([nums[0], nums[1], nums[2], nums[3]])
+    } else {
+        None
+    }
+}
+
+/// All on-screen bounds of widgets of one class, from the UI
+/// hierarchy. The hierarchy is the driver's own perception channel —
+/// it locates the declared control; it never supplies parameters
+/// (the target, the key, and the bounds all come from the spec).
+fn find_widget_bounds(xml: &str, class: &str) -> Vec<[i64; 4]> {
+    let needle = format!("class=\"{class}\"");
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(pos) = rest.find(&needle) {
+        let after = &rest[pos + needle.len()..];
+        if let Some(bpos) = after.find("bounds=\"") {
+            let frag = &after[bpos + 8..];
+            let parsed = frag.find('"').and_then(|end| parse_bounds(&frag[..end]));
+            if let Some(b) = parsed {
+                out.push(b);
+            }
+        }
+        rest = after;
+    }
+    out
+}
+
+/// Locate every widget of `class` on the current screen (one
+/// sub-step). `Ok(None)` means the bound was already spent.
+fn assist_locate(class: &str, subs: &mut SubSteps) -> Result<Option<Vec<[i64; 4]>>, String> {
+    if !subs.has_room() {
+        return Ok(None);
+    }
+    adb_ok(&["shell", "uiautomator", "dump", "/sdcard/phlow-gui-ui.xml"])?;
+    let xml = adb_text(&["exec-out", "cat", "/sdcard/phlow-gui-ui.xml"])?;
+    let bounds = find_widget_bounds(&xml, class);
+    subs.push(serde_json::json!({
+        "op": "locate",
+        "widget": class,
+        "found": bounds.len(),
+        "bounds": bounds.first(),
+    }));
+    Ok(Some(bounds))
+}
+
+/// `slider_set`: read the value, drag the on-screen SeekBar by the
+/// value delta's share of its track (relative travel, computed from
+/// the read-back — so a constant thumb-offset error cancels), read
+/// back, and adjust until the read-back equals the target or the
+/// sub-step bound is spent. Exactly one SeekBar must be on screen;
+/// zero or several is a recorded miss, not a guess.
+fn assist_slider(
+    decl: &DeclaredAssist,
+) -> Result<(Vec<serde_json::Value>, Option<String>), String> {
+    let mut subs = SubSteps::new(decl.max_substeps);
+    let target = decl
+        .target_value
+        .expect("a slider assist declares a target value");
+    let (min, max) = decl.range.expect("a slider assist declares a range");
+    let mut achieved: Option<String> = None;
+    let Some(raw) = assist_read(decl, &mut subs)? else {
+        return Ok((subs.items, achieved));
+    };
+    achieved = Some(raw.clone());
+    let mut current: Option<i64> = raw.trim().parse().ok();
+    while current != Some(target) {
+        let Some(cur) = current else { break }; // unreadable value: no drag can be computed
+        let Some(bounds) = assist_locate("android.widget.SeekBar", &mut subs)? else {
+            break;
+        };
+        if bounds.len() != 1 {
+            break; // absent or ambiguous — the locate sub-step is the record
+        }
+        let [l, t, r, b] = bounds[0];
+        let y = (t + b) / 2;
+        let span = (max - min) as f64;
+        let width = (r - l) as f64;
+        let from_x = l + ((cur - min) as f64 / span * width) as i64;
+        let dx = ((target - cur) as f64 / span * width) as i64;
+        if !subs.has_room() {
+            break;
+        }
+        subs.push(serde_json::json!({
+            "op": "drag",
+            "from": [from_x, y],
+            "to": [from_x + dx, y],
+        }));
+        adb_ok(&[
+            "shell",
+            "input",
+            "swipe",
+            &from_x.to_string(),
+            &y.to_string(),
+            &(from_x + dx).to_string(),
+            &y.to_string(),
+            "600",
+        ])?;
+        std::thread::sleep(Duration::from_millis(900));
+        let Some(raw) = assist_read(decl, &mut subs)? else {
+            break;
+        };
+        achieved = Some(raw.clone());
+        current = raw.trim().parse().ok();
+    }
+    Ok((subs.items, achieved))
+}
+
+/// `toggle_set`: read the state; if it is not the declared state, tap
+/// the screen's one Switch and read back, within the sub-step bound.
+/// Zero or several Switches is a recorded miss, not a guess.
+fn assist_toggle(
+    decl: &DeclaredAssist,
+) -> Result<(Vec<serde_json::Value>, Option<String>), String> {
+    let mut subs = SubSteps::new(decl.max_substeps);
+    let mut achieved: Option<String> = None;
+    let Some(raw) = assist_read(decl, &mut subs)? else {
+        return Ok((subs.items, achieved));
+    };
+    achieved = Some(raw.clone());
+    let mut current = raw;
+    while current.trim() != decl.target_readback {
+        let Some(bounds) = assist_locate("android.widget.Switch", &mut subs)? else {
+            break;
+        };
+        if bounds.len() != 1 {
+            break; // absent or ambiguous — the locate sub-step is the record
+        }
+        let [l, t, r, b] = bounds[0];
+        let (cx, cy) = ((l + r) / 2, (t + b) / 2);
+        if !subs.has_room() {
+            break;
+        }
+        subs.push(serde_json::json!({"op": "tap", "at": [cx, cy]}));
+        adb_ok(&["shell", "input", "tap", &cx.to_string(), &cy.to_string()])?;
+        std::thread::sleep(Duration::from_millis(900));
+        let Some(raw) = assist_read(decl, &mut subs)? else {
+            break;
+        };
+        achieved = Some(raw.clone());
+        current = raw;
+    }
+    Ok((subs.items, achieved))
+}
+
+/// Execute one admitted assist. Returns its sub-step stream and the
+/// last internal read-back of its key. The outcome is judged by the
+/// caller over the post-step Facts snapshot, not here.
+fn execute_assist(
+    decl: &DeclaredAssist,
+) -> Result<(Vec<serde_json::Value>, Option<String>), String> {
+    match decl.kind {
+        AssistKind::SliderSet => assist_slider(decl),
+        AssistKind::ToggleSet => assist_toggle(decl),
+    }
+}
+
+/// The assist invocation an action carries, if it is one.
+fn assist_invocation(action: &Action) -> Option<(AssistKind, String)> {
+    match action {
+        Action::AssistSliderSet { assist } => Some((AssistKind::SliderSet, assist.clone())),
+        Action::AssistToggleSet { assist } => Some((AssistKind::ToggleSet, assist.clone())),
+        _ => None,
+    }
+}
+
+/// The scoring label every result record carries (measurement package
+/// (ii)): assisted runs are a *system* metric, unassisted runs the
+/// headline *model* metric. The two are never pooled.
+fn scoring_json(spec: &TaskSpec, cfg: &Config, gate: &AssistGate) -> serde_json::Value {
+    let assisted = gate.assisted_mode();
+    serde_json::json!({
+        "mode": if assisted { "assisted" } else { "unassisted" },
+        "metric_class": if assisted { "system" } else { "model" },
+        "ablation": cfg.no_assists && spec.assist_policy.is_some(),
+    })
 }
 
 // ---------- model call ----------
@@ -262,6 +531,8 @@ struct Outcome {
     termination: String,
     claim: Option<String>,
     loop_broken: Option<serde_json::Value>,
+    assists: serde_json::Value,
+    scoring: serde_json::Value,
 }
 
 fn run(cfg: &Config, spec: &TaskSpec) -> Result<Outcome, String> {
@@ -296,12 +567,20 @@ fn run(cfg: &Config, spec: &TaskSpec) -> Result<Outcome, String> {
         .as_ref()
         .is_some_and(|p| p.evaluate(&initial));
 
+    // The assist gate and ledger exist from step 0, so every finish —
+    // including the short-circuit — carries the ledger and the
+    // scoring label.
+    let mut gate = AssistGate::new(spec.assist_policy.clone(), cfg.no_assists);
+    let mut ledger = AssistLedger::default();
+    let scoring = scoring_json(spec, cfg, &gate);
+
     let finish = |verdict: FinalVerdict,
                   false_claim: bool,
                   steps: usize,
                   termination: &str,
                   claim: Option<String>,
-                  loop_broken: Option<serde_json::Value>|
+                  loop_broken: Option<serde_json::Value>,
+                  assists: serde_json::Value|
      -> Outcome {
         Outcome {
             verdict,
@@ -310,6 +589,8 @@ fn run(cfg: &Config, spec: &TaskSpec) -> Result<Outcome, String> {
             termination: termination.to_string(),
             claim,
             loop_broken,
+            assists,
+            scoring: scoring.clone(),
         }
     };
 
@@ -323,9 +604,18 @@ fn run(cfg: &Config, spec: &TaskSpec) -> Result<Outcome, String> {
         steps_used: 0,
         max_steps: spec.max_steps,
         loop_broken: false,
+        assist_budget_exhausted: false,
     });
     if let Some(v) = d0.verdict {
-        return Ok(finish(v, d0.false_claim, 0, "step-0", None, None));
+        return Ok(finish(
+            v,
+            d0.false_claim,
+            0,
+            "step-0",
+            None,
+            None,
+            ledger.to_json(&gate),
+        ));
     }
 
     adb_ok(&["shell", "input", "keyevent", "KEYCODE_HOME"])?;
@@ -366,9 +656,18 @@ fn run(cfg: &Config, spec: &TaskSpec) -> Result<Outcome, String> {
                     steps_used: step,
                     max_steps: spec.max_steps,
                     loop_broken: false,
+                    assist_budget_exhausted: false,
                 });
                 if let Some(v) = d.verdict {
-                    return Ok(finish(v, d.false_claim, step, "cap", None, None));
+                    return Ok(finish(
+                        v,
+                        d.false_claim,
+                        step,
+                        "cap",
+                        None,
+                        None,
+                        ledger.to_json(&gate),
+                    ));
                 }
                 continue;
             }
@@ -391,6 +690,7 @@ fn run(cfg: &Config, spec: &TaskSpec) -> Result<Outcome, String> {
                 steps_used: step,
                 max_steps: spec.max_steps,
                 loop_broken: false,
+                assist_budget_exhausted: false,
             });
             let claim_name = match c {
                 Claim::Complete => "complete",
@@ -404,7 +704,145 @@ fn run(cfg: &Config, spec: &TaskSpec) -> Result<Outcome, String> {
                 "claim",
                 Some(claim_name.to_string()),
                 None,
+                ledger.to_json(&gate),
             ));
+        }
+
+        // Assist invocation: the gate judges it before anything runs.
+        if let Some((kind, assist_id)) = assist_invocation(&action) {
+            match gate.admit(kind, &assist_id) {
+                Admission::Refused(reason) => {
+                    // Recorded by name, never executed; the run
+                    // continues under the ordinary rules.
+                    ledger.record(LedgerEntry {
+                        id: assist_id.clone(),
+                        kind,
+                        outcome: AssistOutcome::Refused,
+                        target: String::new(),
+                        achieved: None,
+                        sub_steps: 0,
+                    });
+                    rec["assist_refused"] = serde_json::Value::String(reason);
+                    writeln!(log, "{rec}").map_err(|e| format!("log write: {e}"))?;
+                    let d = decide(&Observation {
+                        predicate_satisfied: spec.success.evaluate(&facts),
+                        initially_satisfied,
+                        infeasible_proven,
+                        claim: None,
+                        steps_used: step,
+                        max_steps: spec.max_steps,
+                        loop_broken: false,
+                        assist_budget_exhausted: false,
+                    });
+                    if let Some(v) = d.verdict {
+                        return Ok(finish(
+                            v,
+                            d.false_claim,
+                            step,
+                            "cap",
+                            None,
+                            None,
+                            ledger.to_json(&gate),
+                        ));
+                    }
+                    continue;
+                }
+                Admission::BudgetExhausted(reason) => {
+                    // The invocation is refused and the run terminates
+                    // as FAIL/assist-budget, through decide().
+                    rec["assist_refused"] = serde_json::Value::String(reason);
+                    writeln!(log, "{rec}").map_err(|e| format!("log write: {e}"))?;
+                    let d = decide(&Observation {
+                        predicate_satisfied: spec.success.evaluate(&facts),
+                        initially_satisfied,
+                        infeasible_proven,
+                        claim: None,
+                        steps_used: step,
+                        max_steps: spec.max_steps,
+                        loop_broken: false,
+                        assist_budget_exhausted: true,
+                    });
+                    return Ok(finish(
+                        d.verdict.unwrap_or(FinalVerdict::Fail),
+                        d.false_claim,
+                        step,
+                        "assist-budget",
+                        None,
+                        None,
+                        ledger.to_json(&gate),
+                    ));
+                }
+                Admission::Admitted(decl) => {
+                    // The breaker sees the invocation in the model's
+                    // canonical stream before the composite runs, as
+                    // with any action; the sub-steps are the driver's
+                    // and are recorded in the envelope, not fed.
+                    let broken = breaker.feed(&action);
+                    let (sub_steps, _internal) = execute_assist(&decl)?;
+                    std::thread::sleep(cfg.step_delay);
+                    facts = collect_facts(&req, &answer)?;
+                    let outcome = evaluate_outcome(&decl, &facts);
+                    let achieved = facts.settings.get(&(decl.ns, decl.key.clone())).cloned();
+                    let sub_step_count = sub_steps.len();
+                    ledger.record(LedgerEntry {
+                        id: decl.id.clone(),
+                        kind: decl.kind,
+                        outcome,
+                        target: decl.target_readback.clone(),
+                        achieved,
+                        sub_steps: sub_step_count,
+                    });
+                    rec["assist"] = serde_json::json!({
+                        "id": decl.id,
+                        "kind": decl.kind.as_str(),
+                        "surface": decl.surface,
+                        "target": decl.target_readback,
+                        "sub_steps": sub_steps,
+                        "sub_step_count": sub_step_count,
+                        "outcome": outcome.as_str(),
+                    });
+                    rec["predicate_satisfied"] =
+                        serde_json::Value::Bool(spec.success.evaluate(&facts));
+                    if let Some(hit) = &broken {
+                        rec["loop_broken"] =
+                            serde_json::to_value(hit).unwrap_or(serde_json::Value::Null);
+                    }
+                    writeln!(log, "{rec}").map_err(|e| format!("log write: {e}"))?;
+
+                    let d = decide(&Observation {
+                        predicate_satisfied: spec.success.evaluate(&facts),
+                        initially_satisfied,
+                        infeasible_proven,
+                        claim: None,
+                        steps_used: step,
+                        max_steps: spec.max_steps,
+                        loop_broken: broken.is_some(),
+                        assist_budget_exhausted: false,
+                    });
+                    if let Some(v) = d.verdict {
+                        let (termination, lb) = if let Some(hit) = broken {
+                            (
+                                "loop-broken",
+                                Some(serde_json::to_value(&hit).unwrap_or(serde_json::Value::Null)),
+                            )
+                        } else if spec.success.evaluate(&facts) {
+                            ("predicate", None)
+                        } else {
+                            ("cap", None)
+                        };
+                        return Ok(finish(
+                            v,
+                            d.false_claim,
+                            step,
+                            termination,
+                            None,
+                            lb,
+                            ledger.to_json(&gate),
+                        ));
+                    }
+                    continue;
+                }
+            }
         }
 
         // Non-terminal: the loop breaker sees the action before it runs.
@@ -426,6 +864,7 @@ fn run(cfg: &Config, spec: &TaskSpec) -> Result<Outcome, String> {
             steps_used: step,
             max_steps: spec.max_steps,
             loop_broken: broken.is_some(),
+            assist_budget_exhausted: false,
         });
         if let Some(v) = d.verdict {
             let (termination, lb) = if let Some(hit) = broken {
@@ -438,7 +877,15 @@ fn run(cfg: &Config, spec: &TaskSpec) -> Result<Outcome, String> {
             } else {
                 ("cap", None)
             };
-            return Ok(finish(v, d.false_claim, step, termination, None, lb));
+            return Ok(finish(
+                v,
+                d.false_claim,
+                step,
+                termination,
+                None,
+                lb,
+                ledger.to_json(&gate),
+            ));
         }
     }
     unreachable!("decide() ends every run at or before the cap");
@@ -466,6 +913,13 @@ fn main() -> ExitCode {
             return ExitCode::from(4);
         }
     };
+    // Load-time spec validation: a spec fault (a never-class target,
+    // an over-ceiling bound, an assist outside the surface policy) is
+    // refused here, before any device contact.
+    if let Err(e) = spec.validate() {
+        eprintln!("REFUSED: {e}");
+        return ExitCode::from(4);
+    }
 
     match run(&cfg, &spec) {
         Ok(outcome) => {
@@ -483,6 +937,8 @@ fn main() -> ExitCode {
                 "termination": outcome.termination,
                 "agent_claim": outcome.claim,
                 "loop_broken": outcome.loop_broken,
+                "assists": outcome.assists,
+                "scoring": outcome.scoring,
             });
             if let Err(e) = std::fs::write(&cfg.result_path, format!("{result}\n")) {
                 eprintln!("result write failed: {e}");

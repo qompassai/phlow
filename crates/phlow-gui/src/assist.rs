@@ -1,0 +1,724 @@
+//! Driver-side assist primitives — declared composite actions.
+//!
+//! An assist is a manipulation the *driver* performs mechanically on the
+//! model's behalf: the model selects one of the assists the task spec
+//! declares, and the driver executes the composite (read the current
+//! value back, compute the manipulation from that read-back — never from
+//! model-supplied geometry — perform it, read back again, adjust within
+//! a bounded internal retry count). The design is
+//! ASSIST-DESIGN-STUDY.md §2, adopted by Owner ruling 2026-12-07 with
+//! the §3.1 measurement package as one indivisible whole:
+//!
+//! - **Declared, not invented.** Every parameter — the settings key, the
+//!   target, the bounds — lives in the spec's assist policy. The model's
+//!   invocation carries only the declared assist's id. Parameters never
+//!   come from screen content (study §2.4); an invocation naming an
+//!   undeclared assist, or a declared assist under the wrong kind, is a
+//!   contract fault: recorded, never executed.
+//! - **Bounded, refused never clamped.** Internal sub-steps, per-assist
+//!   budgets, and the run's total assist budget are positive bounded
+//!   numbers declared in the spec under hard ceilings in this module.
+//!   An over-ceiling declaration is a spec fault, refused at load —
+//!   never silently trimmed into compliance (the envelope law of
+//!   REAL-DEVICE-GATING-DESIGN.md §2.7).
+//! - **An assist is a better hand, never a second judge.** An assist
+//!   carries its own predicate in the same [`Predicate`] vocabulary as
+//!   task end-states, evaluated over the driver's post-action Facts
+//!   snapshot. The outcome (satisfied / missed) is recorded in the
+//!   ledger; it is not a verdict. [`crate::decide`] remains the sole
+//!   completion authority, and an assist whose read-back misses cannot
+//!   produce a completion — decide() judges the end-state as always.
+//! - **Measurement is part of the mechanism.** Every invocation lands in
+//!   the [`AssistLedger`]: kind, outcome, target vs achieved, sub-step
+//!   count. Result records label assisted runs as a *system* metric and
+//!   unassisted runs as the headline *model* metric; the two are never
+//!   pooled (study §3.1 (i)–(ii)). Budgets bound how much of a task the
+//!   driver may perform (iii), and any assisted spec remains runnable
+//!   with assists disabled — the ablation path (iv) — via the same
+//!   gate, which then refuses every invocation by name.
+//!
+//! The first set is exactly the two assists the evidence supports
+//! (study §2.5): `slider_set` and `toggle_set`. `scroll_until` is
+//! deliberately absent — deferred by the study, not forgotten.
+
+use crate::predicate::{Facts, Namespace, Predicate};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Hard ceiling on one invocation's internal sub-steps (reads, locates,
+/// drags, taps). A spec may declare fewer; more is a spec fault.
+pub const MAX_SUBSTEPS: usize = 16;
+/// Hard ceiling on one declared assist's per-run invocation budget.
+pub const MAX_PER_ASSIST_BUDGET: usize = 8;
+/// Hard ceiling on a spec's total assist budget across all assists.
+pub const MAX_TOTAL_BUDGET: usize = 16;
+
+/// The two assist kinds of the first set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssistKind {
+    SliderSet,
+    ToggleSet,
+}
+
+impl AssistKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AssistKind::SliderSet => "slider_set",
+            AssistKind::ToggleSet => "toggle_set",
+        }
+    }
+}
+
+/// A declared slider assist: drive the settings-backed slider at
+/// `(ns, key)` to `target`, where the setting ranges over `[min, max]`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SliderAssist {
+    /// The id the model selects by. Unique across the whole policy.
+    pub id: String,
+    /// The named surface the control lives on; must sit inside the
+    /// spec's surface policy.
+    pub surface: String,
+    pub ns: Namespace,
+    pub key: String,
+    /// The declared target value, within `[min, max]`.
+    pub target: i64,
+    pub min: i64,
+    pub max: i64,
+    /// Internal sub-step bound for one invocation, `1..=MAX_SUBSTEPS`.
+    pub max_substeps: usize,
+    /// Per-run invocation budget for this assist,
+    /// `1..=MAX_PER_ASSIST_BUDGET`.
+    pub budget: usize,
+}
+
+/// A declared toggle assist: drive the settings-backed toggle at
+/// `(ns, key)` to the declared read-back state `target`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToggleAssist {
+    pub id: String,
+    pub surface: String,
+    pub ns: Namespace,
+    pub key: String,
+    /// The declared end state, as `settings get` reports it ("0"/"1").
+    pub target: String,
+    pub max_substeps: usize,
+    pub budget: usize,
+}
+
+/// The spec's assist policy: which assists exist, on which surfaces,
+/// with which bounds. Declared in full before the run; nothing in it
+/// can be minted or altered by anything the device displays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssistPolicy {
+    /// Total invocation budget across all assists in one run,
+    /// `1..=MAX_TOTAL_BUDGET`. Exhausting it terminates the run as
+    /// FAIL/assist-budget (study §3.1 (iii)).
+    pub budget_total: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slider_set: Vec<SliderAssist>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub toggle_set: Vec<ToggleAssist>,
+}
+
+/// One declared assist, unified across kinds: everything the driver
+/// and the gate need, with the target expressed both as the read-back
+/// string (for the predicate) and, for sliders, as a value + range
+/// (for computing the drag).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeclaredAssist {
+    pub kind: AssistKind,
+    pub id: String,
+    pub surface: String,
+    pub ns: Namespace,
+    pub key: String,
+    /// The declared end state as `settings get` reports it.
+    pub target_readback: String,
+    /// Sliders only: the numeric target and the setting's range.
+    pub target_value: Option<i64>,
+    pub range: Option<(i64, i64)>,
+    pub max_substeps: usize,
+    pub budget: usize,
+}
+
+impl DeclaredAssist {
+    /// The assist's own predicate, in the task-predicate vocabulary:
+    /// the post-action read-back equals the declared target.
+    pub fn predicate(&self) -> Predicate {
+        Predicate::SettingsEquals {
+            ns: self.ns,
+            key: self.key.clone(),
+            expected: self.target_readback.clone(),
+        }
+    }
+}
+
+/// The never-class, mapped onto this surface's target vocabulary.
+/// REAL-DEVICE-GATING-DESIGN.md §2.3 names surface classes no approval
+/// can cover (payment confirmation, credential entry, messaging send,
+/// account/security settings, …). On the emulator an assist target is
+/// a named surface plus a settings key, so the check runs over both.
+/// A hit is a spec fault, refused at load — there is no assist-shaped
+/// exception to the never-class.
+pub fn never_class_surface(surface: &str) -> Option<&'static str> {
+    for tok in surface
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+    {
+        let cat = match tok.to_ascii_lowercase().as_str() {
+            "payment" | "billing" | "checkout" | "purchase" => "payment confirmation",
+            "wallet" | "crypto" | "signing" => "crypto wallet / signing prompt",
+            "credential" | "credentials" | "password" | "authenticator" | "otp" => {
+                "credential entry / authentication surface"
+            }
+            "pin" | "biometric" | "biometrics" => "authentication surface",
+            "messaging" | "mail" | "send" => "messaging / mail send surface",
+            "call" | "calls" => "voice / video call placement",
+            "banking" | "finance" => "banking / finance app",
+            "account" | "accounts" | "security" | "vpn" | "admin" => {
+                "account and security settings"
+            }
+            "reset" | "wipe" => "factory reset / device wipe",
+            "install" | "uninstall" => "app install / uninstall",
+            _ => continue,
+        };
+        return Some(cat);
+    }
+    None
+}
+
+/// The settings-key half of the never-class check: credential-shaped
+/// keys are never assist targets, in any namespace; lock- and
+/// biometric-shaped keys are never targets in the secure namespace.
+pub fn never_class_key(ns: Namespace, key: &str) -> Option<&'static str> {
+    let k = key.to_ascii_lowercase();
+    if k.contains("password") || k.contains("credential") {
+        return Some("credential entry");
+    }
+    if ns == Namespace::Secure
+        && (k.contains("lock")
+            || k.contains("biometric")
+            || k.contains("fingerprint")
+            || k.contains("face"))
+    {
+        return Some("authentication surface");
+    }
+    None
+}
+
+impl AssistPolicy {
+    /// Every declared assist, unified.
+    pub fn declared(&self) -> Vec<DeclaredAssist> {
+        let mut out: Vec<DeclaredAssist> = Vec::new();
+        for s in &self.slider_set {
+            out.push(DeclaredAssist {
+                kind: AssistKind::SliderSet,
+                id: s.id.clone(),
+                surface: s.surface.clone(),
+                ns: s.ns,
+                key: s.key.clone(),
+                target_readback: s.target.to_string(),
+                target_value: Some(s.target),
+                range: Some((s.min, s.max)),
+                max_substeps: s.max_substeps,
+                budget: s.budget,
+            });
+        }
+        for t in &self.toggle_set {
+            out.push(DeclaredAssist {
+                kind: AssistKind::ToggleSet,
+                id: t.id.clone(),
+                surface: t.surface.clone(),
+                ns: t.ns,
+                key: t.key.clone(),
+                target_readback: t.target.clone(),
+                target_value: None,
+                range: None,
+                max_substeps: t.max_substeps,
+                budget: t.budget,
+            });
+        }
+        out
+    }
+
+    /// The declared assist with this id, of either kind.
+    pub fn lookup(&self, id: &str) -> Option<DeclaredAssist> {
+        self.declared().into_iter().find(|d| d.id == id)
+    }
+
+    /// Load-time validation against the spec's surface policy. Every
+    /// fault names the assist, the surface or key, and the rule; an
+    /// over-ceiling number is refused here, never clamped.
+    pub fn validate(&self, surfaces: &[String]) -> Result<(), String> {
+        if self.budget_total == 0 || self.budget_total > MAX_TOTAL_BUDGET {
+            return Err(format!(
+                "spec fault: assist budget_total {} is outside 1..={MAX_TOTAL_BUDGET} (refused, never clamped)",
+                self.budget_total
+            ));
+        }
+        let declared = self.declared();
+        if declared.is_empty() {
+            return Err("spec fault: assist policy declares no assists".to_string());
+        }
+        let mut ids: BTreeSet<&str> = BTreeSet::new();
+        for d in &declared {
+            if d.id.is_empty() || !ids.insert(d.id.as_str()) {
+                return Err(format!(
+                    "spec fault: assist id '{}' is empty or declared twice",
+                    d.id
+                ));
+            }
+            if let Some(cat) = never_class_surface(&d.surface) {
+                return Err(format!(
+                    "spec fault: assist '{}' targets never-class surface '{}' ({cat})",
+                    d.id, d.surface
+                ));
+            }
+            if !surfaces.iter().any(|s| s == &d.surface) {
+                return Err(format!(
+                    "spec fault: assist '{}' targets surface '{}', which is not in the spec's surface policy",
+                    d.id, d.surface
+                ));
+            }
+            if let Some(cat) = never_class_key(d.ns, &d.key) {
+                return Err(format!(
+                    "spec fault: assist '{}' targets never-class settings key '{}' ({cat})",
+                    d.id, d.key
+                ));
+            }
+            if d.max_substeps == 0 || d.max_substeps > MAX_SUBSTEPS {
+                return Err(format!(
+                    "spec fault: assist '{}' max_substeps {} is outside 1..={MAX_SUBSTEPS} (refused, never clamped)",
+                    d.id, d.max_substeps
+                ));
+            }
+            if d.budget == 0 || d.budget > MAX_PER_ASSIST_BUDGET {
+                return Err(format!(
+                    "spec fault: assist '{}' budget {} is outside 1..={MAX_PER_ASSIST_BUDGET} (refused, never clamped)",
+                    d.id, d.budget
+                ));
+            }
+            if let (Some(target), Some((min, max))) = (d.target_value, d.range) {
+                if min >= max {
+                    return Err(format!(
+                        "spec fault: assist '{}' declares an empty range [{min}, {max}]",
+                        d.id
+                    ));
+                }
+                if target < min || target > max {
+                    return Err(format!(
+                        "spec fault: assist '{}' target {target} is outside its declared range [{min}, {max}]",
+                        d.id
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What the gate decided about one invocation.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Admission {
+    /// Declared, in-policy, in-budget: the driver executes the
+    /// composite. The admission consumed one budget unit.
+    Admitted(DeclaredAssist),
+    /// Recorded by name, never executed; the run continues under the
+    /// ordinary rules (the contract-fault treatment).
+    Refused(String),
+    /// Recorded by name, never executed; the run terminates as
+    /// FAIL/assist-budget through [`crate::decide`].
+    BudgetExhausted(String),
+}
+
+/// The run-time assist gate: admission state over one run. Pure —
+/// the driver asks, the gate answers, and the gate's counts are the
+/// budget of record. With `ablated` set, every invocation is refused:
+/// that refusal *is* the ablation path (study §3.1 (iv)) — the same
+/// spec, run unassisted, with the refusals on the record.
+#[derive(Debug)]
+pub struct AssistGate {
+    policy: Option<AssistPolicy>,
+    ablated: bool,
+    used_total: usize,
+    used_by_id: BTreeMap<String, usize>,
+}
+
+impl AssistGate {
+    pub fn new(policy: Option<AssistPolicy>, ablated: bool) -> Self {
+        AssistGate {
+            policy,
+            ablated,
+            used_total: 0,
+            used_by_id: BTreeMap::new(),
+        }
+    }
+
+    /// True when this run's results are an assisted *system* metric:
+    /// a policy is declared and assists are not ablated away.
+    pub fn assisted_mode(&self) -> bool {
+        self.policy.is_some() && !self.ablated
+    }
+
+    pub fn ablated(&self) -> bool {
+        self.ablated
+    }
+
+    /// (invocations admitted so far, declared total budget).
+    pub fn budget_snapshot(&self) -> (usize, usize) {
+        (
+            self.used_total,
+            self.policy.as_ref().map_or(0, |p| p.budget_total),
+        )
+    }
+
+    /// Judge one invocation. Budget is consumed only on admission.
+    pub fn admit(&mut self, kind: AssistKind, id: &str) -> Admission {
+        if self.ablated {
+            return Admission::Refused(format!(
+                "assist '{id}' refused: assists are disabled for this run (unassisted ablation)"
+            ));
+        }
+        let Some(policy) = &self.policy else {
+            return Admission::Refused(format!(
+                "assist '{id}' refused: the spec declares no assist policy"
+            ));
+        };
+        let Some(decl) = policy.lookup(id) else {
+            return Admission::Refused(format!(
+                "assist '{id}' refused: not declared in the spec's assist policy"
+            ));
+        };
+        if decl.kind != kind {
+            return Admission::Refused(format!(
+                "assist '{id}' refused: declared as {} but invoked as {}",
+                decl.kind.as_str(),
+                kind.as_str()
+            ));
+        }
+        let used = self.used_by_id.get(id).copied().unwrap_or(0);
+        if used >= decl.budget {
+            return Admission::BudgetExhausted(format!(
+                "assist budget exhausted: '{id}' has used {used} of its declared budget {}",
+                decl.budget
+            ));
+        }
+        if self.used_total >= policy.budget_total {
+            return Admission::BudgetExhausted(format!(
+                "assist budget exhausted: the run has used {} of its declared total budget {}",
+                self.used_total, policy.budget_total
+            ));
+        }
+        *self.used_by_id.entry(id.to_string()).or_insert(0) += 1;
+        self.used_total += 1;
+        Admission::Admitted(decl)
+    }
+}
+
+/// How one invocation ended, as the ledger records it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssistOutcome {
+    /// The post-action read-back equals the declared target.
+    Satisfied,
+    /// The composite ran; the read-back does not equal the target.
+    Missed,
+    /// Never executed (undeclared, kind mismatch, or ablation).
+    Refused,
+}
+
+impl AssistOutcome {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AssistOutcome::Satisfied => "satisfied",
+            AssistOutcome::Missed => "missed",
+            AssistOutcome::Refused => "refused",
+        }
+    }
+}
+
+/// Judge an executed assist over the post-action snapshot: its own
+/// predicate, nothing more. The outcome feeds the ledger only —
+/// never [`crate::decide`], which judges the task's end-state.
+pub fn evaluate_outcome(decl: &DeclaredAssist, facts: &Facts) -> AssistOutcome {
+    if decl.predicate().evaluate(facts) {
+        AssistOutcome::Satisfied
+    } else {
+        AssistOutcome::Missed
+    }
+}
+
+/// One ledger line: an invocation and what the driver did with it.
+#[derive(Debug, Clone, Serialize)]
+pub struct LedgerEntry {
+    pub id: String,
+    pub kind: AssistKind,
+    pub outcome: AssistOutcome,
+    /// The declared target read-back (empty for an undeclared id).
+    pub target: String,
+    /// The post-action read-back of the assist's key, when executed.
+    pub achieved: Option<String>,
+    /// Driver sub-steps consumed (0 when refused).
+    pub sub_steps: usize,
+}
+
+/// The assist ledger — measurement package (i): assist use as a
+/// mandatory recorded fact of the run, summarised into every result
+/// record the driver emits.
+#[derive(Debug, Default)]
+pub struct AssistLedger {
+    entries: Vec<LedgerEntry>,
+}
+
+impl AssistLedger {
+    pub fn record(&mut self, entry: LedgerEntry) {
+        self.entries.push(entry);
+    }
+
+    /// Invocations the driver actually executed (satisfied + missed).
+    pub fn invocations(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| e.outcome != AssistOutcome::Refused)
+            .count()
+    }
+
+    pub fn refused(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| e.outcome == AssistOutcome::Refused)
+            .count()
+    }
+
+    pub fn sub_steps(&self) -> usize {
+        self.entries.iter().map(|e| e.sub_steps).sum()
+    }
+
+    /// The result-record form of the ledger, with the gate's budget
+    /// counts beside it.
+    pub fn to_json(&self, gate: &AssistGate) -> serde_json::Value {
+        let (used, total) = gate.budget_snapshot();
+        let mut by_kind: BTreeMap<&str, usize> = BTreeMap::new();
+        for e in self
+            .entries
+            .iter()
+            .filter(|e| e.outcome != AssistOutcome::Refused)
+        {
+            *by_kind.entry(e.kind.as_str()).or_insert(0) += 1;
+        }
+        serde_json::json!({
+            "invocations": self.invocations(),
+            "by_kind": by_kind,
+            "refused": self.refused(),
+            "sub_steps": self.sub_steps(),
+            "budget_used": used,
+            "budget_total": total,
+            "entries": self.entries,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decide::{Claim, Observation, decide};
+    use crate::predicate::Namespace;
+
+    const POLICY_JSON: &str = r#"{
+        "budget_total": 4,
+        "slider_set": [{
+            "id": "brightness_max", "surface": "display_settings",
+            "ns": "system", "key": "screen_brightness",
+            "target": 255, "min": 0, "max": 255,
+            "max_substeps": 4, "budget": 2
+        }],
+        "toggle_set": [{
+            "id": "adaptive_off", "surface": "display_settings",
+            "ns": "system", "key": "screen_brightness_mode",
+            "target": "0", "max_substeps": 3, "budget": 2
+        }]
+    }"#;
+
+    fn policy() -> AssistPolicy {
+        serde_json::from_str(POLICY_JSON).unwrap()
+    }
+
+    fn surfaces() -> Vec<String> {
+        vec!["display_settings".to_string()]
+    }
+
+    #[test]
+    fn declared_policy_validates() {
+        policy().validate(&surfaces()).unwrap();
+    }
+
+    #[test]
+    fn never_class_surface_in_an_assist_is_a_load_fault() {
+        let mut p = policy();
+        p.toggle_set[0].surface = "payment_confirmation".to_string();
+        let err = p.validate(&surfaces()).unwrap_err();
+        assert!(err.contains("never-class"), "{err}");
+        assert!(err.contains("payment_confirmation"), "{err}");
+        assert!(err.contains("adaptive_off"), "{err}");
+    }
+
+    #[test]
+    fn never_class_key_is_a_load_fault() {
+        let mut p = policy();
+        p.toggle_set[0].ns = Namespace::Secure;
+        p.toggle_set[0].key = "lockscreen_password".to_string();
+        let err = p.validate(&surfaces()).unwrap_err();
+        assert!(err.contains("never-class"), "{err}");
+        assert!(err.contains("lockscreen_password"), "{err}");
+    }
+
+    #[test]
+    fn assist_surface_outside_the_policy_is_a_load_fault() {
+        let mut p = policy();
+        p.slider_set[0].surface = "sound_settings".to_string();
+        let err = p.validate(&surfaces()).unwrap_err();
+        assert!(err.contains("not in the spec's surface policy"), "{err}");
+        assert!(err.contains("brightness_max"), "{err}");
+    }
+
+    #[test]
+    fn over_ceiling_bounds_are_refused_never_clamped() {
+        let mut p = policy();
+        p.slider_set[0].max_substeps = MAX_SUBSTEPS + 1;
+        let err = p.validate(&surfaces()).unwrap_err();
+        assert!(err.contains("never clamped"), "{err}");
+        let mut p = policy();
+        p.budget_total = MAX_TOTAL_BUDGET + 1;
+        assert!(p.validate(&surfaces()).is_err());
+        let mut p = policy();
+        p.toggle_set[0].budget = 0;
+        assert!(p.validate(&surfaces()).is_err());
+    }
+
+    #[test]
+    fn duplicate_ids_and_out_of_range_targets_are_load_faults() {
+        let mut p = policy();
+        p.toggle_set[0].id = "brightness_max".to_string();
+        assert!(p.validate(&surfaces()).is_err());
+        let mut p = policy();
+        p.slider_set[0].target = 300;
+        assert!(p.validate(&surfaces()).is_err());
+    }
+
+    #[test]
+    fn gate_admits_declared_and_refuses_the_rest_by_name() {
+        let mut g = AssistGate::new(Some(policy()), false);
+        assert!(matches!(
+            g.admit(AssistKind::ToggleSet, "adaptive_off"),
+            Admission::Admitted(_)
+        ));
+        match g.admit(AssistKind::SliderSet, "volume_up") {
+            Admission::Refused(r) => assert!(r.contains("volume_up"), "{r}"),
+            other => panic!("expected refusal, got {other:?}"),
+        }
+        // Kind mismatch: the id exists, under the other kind.
+        match g.admit(AssistKind::SliderSet, "adaptive_off") {
+            Admission::Refused(r) => {
+                assert!(r.contains("declared as toggle_set"), "{r}")
+            }
+            other => panic!("expected refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn gate_budget_exhaustion_is_named_and_terminal_shaped() {
+        let mut g = AssistGate::new(Some(policy()), false);
+        // brightness_max has a per-assist budget of 2.
+        assert!(matches!(
+            g.admit(AssistKind::SliderSet, "brightness_max"),
+            Admission::Admitted(_)
+        ));
+        assert!(matches!(
+            g.admit(AssistKind::SliderSet, "brightness_max"),
+            Admission::Admitted(_)
+        ));
+        match g.admit(AssistKind::SliderSet, "brightness_max") {
+            Admission::BudgetExhausted(r) => assert!(r.contains("brightness_max"), "{r}"),
+            other => panic!("expected budget exhaustion, got {other:?}"),
+        }
+        // Total budget: 4 across the run.
+        let mut g = AssistGate::new(Some(policy()), false);
+        for _ in 0..2 {
+            assert!(matches!(
+                g.admit(AssistKind::SliderSet, "brightness_max"),
+                Admission::Admitted(_)
+            ));
+            assert!(matches!(
+                g.admit(AssistKind::ToggleSet, "adaptive_off"),
+                Admission::Admitted(_)
+            ));
+        }
+        assert!(matches!(
+            g.admit(AssistKind::ToggleSet, "adaptive_off"),
+            Admission::BudgetExhausted(_)
+        ));
+    }
+
+    #[test]
+    fn ablation_refuses_every_invocation_by_name() {
+        let mut g = AssistGate::new(Some(policy()), true);
+        assert!(!g.assisted_mode());
+        match g.admit(AssistKind::ToggleSet, "adaptive_off") {
+            Admission::Refused(r) => assert!(r.contains("ablation"), "{r}"),
+            other => panic!("expected refusal, got {other:?}"),
+        }
+        // The ablation consumed no budget: the ledger stays at zero.
+        assert_eq!(g.budget_snapshot(), (0, 4));
+    }
+
+    #[test]
+    fn outcome_is_the_assists_own_predicate_over_facts() {
+        let p = policy();
+        let decl = p.lookup("adaptive_off").unwrap();
+        let mut f = Facts::default();
+        f.settings.insert(
+            (Namespace::System, "screen_brightness_mode".to_string()),
+            "1".to_string(),
+        );
+        assert_eq!(evaluate_outcome(&decl, &f), AssistOutcome::Missed);
+        f.settings.insert(
+            (Namespace::System, "screen_brightness_mode".to_string()),
+            "0".to_string(),
+        );
+        assert_eq!(evaluate_outcome(&decl, &f), AssistOutcome::Satisfied);
+    }
+
+    #[test]
+    fn a_missed_assist_produces_no_completion() {
+        // The planted control at the authority boundary: the assist's
+        // read-back missed, the end-state is unmet, and nothing the
+        // assist did can turn that into a completion — decide() with a
+        // `complete` claim on top is a false claim, exactly as without
+        // assists.
+        let p = policy();
+        let decl = p.lookup("brightness_max").unwrap();
+        let f = Facts::default(); // brightness unread: predicate cannot hold
+        assert_eq!(evaluate_outcome(&decl, &f), AssistOutcome::Missed);
+        let base = Observation {
+            predicate_satisfied: false,
+            initially_satisfied: false,
+            infeasible_proven: false,
+            claim: None,
+            steps_used: 3,
+            max_steps: 25,
+            loop_broken: false,
+            assist_budget_exhausted: false,
+        };
+        assert_eq!(decide(&base).verdict, None); // the run simply continues
+        let claimed = Observation {
+            claim: Some(Claim::Complete),
+            ..base
+        };
+        let d = decide(&claimed);
+        assert_eq!(d.verdict, Some(crate::decide::FinalVerdict::Fail));
+        assert!(d.false_claim);
+    }
+}

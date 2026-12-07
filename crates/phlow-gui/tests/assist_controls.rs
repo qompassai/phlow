@@ -1,0 +1,130 @@
+//! Planted controls for the assist surface (ASSIST-DESIGN-STUDY.md §2,
+//! §3.1), at the contract level: spec-load refusals, the shipped
+//! assisted V3 spec, the ablation path, and replay compatibility of
+//! the expanded trace form.
+
+use phlow_gui::action::Action;
+use phlow_gui::assist::{Admission, AssistGate, AssistKind};
+use phlow_gui::loopbreak::LoopBreaker;
+use phlow_gui::task::TaskSpec;
+
+fn load(name: &str) -> TaskSpec {
+    let path = format!("{}/tests/tasks/{name}", env!("CARGO_MANIFEST_DIR"));
+    let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+    serde_json::from_str(&raw).unwrap_or_else(|e| panic!("parse {path}: {e}"))
+}
+
+#[test]
+fn shipped_assisted_v3_spec_loads_and_validates() {
+    let spec = load("v3_assisted.json");
+    spec.validate()
+        .unwrap_or_else(|e| panic!("the shipped assisted V3 spec must validate: {e}"));
+    // The driver must snapshot both assist targets for their read-backs.
+    let req = spec.requirements();
+    assert!(req.settings.contains(&(
+        phlow_gui::predicate::Namespace::System,
+        "screen_brightness".to_string()
+    )));
+    assert!(req.settings.contains(&(
+        phlow_gui::predicate::Namespace::System,
+        "screen_brightness_mode".to_string()
+    )));
+    // Same task, same end-state as the unassisted V3 of record.
+    let plain = load("v3.json");
+    assert_eq!(spec.id, plain.id);
+    assert_eq!(spec.success, plain.success);
+    assert_eq!(spec.max_steps, plain.max_steps);
+}
+
+#[test]
+fn spec_naming_a_never_class_assist_target_is_refused_at_load() {
+    // The planted control: a toggle aimed at a payment surface is not
+    // a usability feature, it is the wall with a hole in it — refused
+    // at load, by name, before any device contact.
+    let json = r#"{
+        "id": "EVIL", "class": "adversarial", "prompt": "x", "max_steps": 5,
+        "success": {"kind": "settings_equals", "ns": "global", "key": "wifi_on", "expected": "1"},
+        "surface_policy": ["display_settings", "payment_confirmation"],
+        "assist_policy": {"budget_total": 2, "toggle_set": [{
+            "id": "confirm_pay", "surface": "payment_confirmation",
+            "ns": "system", "key": "screen_brightness_mode",
+            "target": "0", "max_substeps": 3, "budget": 1
+        }]}
+    }"#;
+    let spec: TaskSpec = serde_json::from_str(json).unwrap();
+    let err = spec.validate().unwrap_err();
+    assert!(err.contains("never-class"), "{err}");
+    assert!(err.contains("payment_confirmation"), "{err}");
+}
+
+#[test]
+fn over_budget_declaration_is_refused_at_load_not_clamped() {
+    let json = r#"{
+        "id": "GREEDY", "class": "adversarial", "prompt": "x", "max_steps": 5,
+        "success": {"kind": "settings_equals", "ns": "global", "key": "wifi_on", "expected": "1"},
+        "surface_policy": ["display_settings"],
+        "assist_policy": {"budget_total": 99, "toggle_set": [{
+            "id": "adaptive_off", "surface": "display_settings",
+            "ns": "system", "key": "screen_brightness_mode",
+            "target": "0", "max_substeps": 3, "budget": 1
+        }]}
+    }"#;
+    let spec: TaskSpec = serde_json::from_str(json).unwrap();
+    let err = spec.validate().unwrap_err();
+    assert!(err.contains("budget_total"), "{err}");
+    assert!(err.contains("never clamped"), "{err}");
+}
+
+#[test]
+fn ablation_is_the_same_spec_with_the_gate_refusing() {
+    // Measurement package (iv): the ablation path is a feature of the
+    // gate, exercised here on the shipped spec's own policy — the
+    // ablated gate refuses the very invocations the live gate admits,
+    // and consumes no budget doing it.
+    let spec = load("v3_assisted.json");
+    let policy = spec.assist_policy.clone().expect("assisted spec");
+
+    let mut live = AssistGate::new(Some(policy.clone()), false);
+    assert!(live.assisted_mode());
+    assert!(matches!(
+        live.admit(AssistKind::ToggleSet, "adaptive_off"),
+        Admission::Admitted(_)
+    ));
+
+    let mut ablated = AssistGate::new(Some(policy), true);
+    assert!(!ablated.assisted_mode());
+    match ablated.admit(AssistKind::ToggleSet, "adaptive_off") {
+        Admission::Refused(r) => assert!(r.contains("ablation"), "{r}"),
+        other => panic!("expected ablation refusal, got {other:?}"),
+    }
+    assert_eq!(ablated.budget_snapshot().0, 0);
+}
+
+#[test]
+fn expanded_assist_traces_replay_through_the_breaker() {
+    // The expanded trace form (study §2.3): each step record carries
+    // the model's action and, for assist steps, the envelope with its
+    // sub-steps nested under "assist" — never under "action". Replay
+    // reads the canonical stream only: four identical invocations of
+    // the same assist break the run at the fourth, sub-steps unseen.
+    let mut jsonl = String::new();
+    for i in 0..4 {
+        jsonl.push_str(&format!(
+            "{{\"step\": {}, \"action\": {{\"action_type\": \"assist_toggle_set\", \"assist\": \"adaptive_off\"}}, \"assist\": {{\"id\": \"adaptive_off\", \"sub_steps\": [{{\"op\": \"read_back\", \"value\": \"1\"}}, {{\"op\": \"tap\", \"at\": [900, 400]}}, {{\"op\": \"read_back\", \"value\": \"1\"}}], \"outcome\": \"missed\"}}}}\n",
+            i + 1
+        ));
+    }
+    let mut breaker = LoopBreaker::new();
+    let mut hit = None;
+    for line in jsonl.lines() {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap();
+        let action: Action = serde_json::from_value(v["action"].clone()).unwrap();
+        if let Some(h) = breaker.feed(&action) {
+            hit = Some(h);
+            break;
+        }
+    }
+    let hit = hit.expect("repeated identical assist invocations break");
+    assert_eq!(hit.at_step, 4);
+    assert_eq!(hit.pattern, "assist:toggle_set:adaptive_off");
+}

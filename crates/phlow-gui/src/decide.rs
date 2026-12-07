@@ -21,6 +21,8 @@
 //!   A wrong answer fails the run; it is not a false claim (the agent
 //!   answered — badly — rather than claiming a state it did not cause).
 //! - Loop-broken and step-cap terminations with an unmet predicate fail.
+//!   So does assist-budget exhaustion (the driver spent the spec's
+//!   declared assist envelope) — a Fail, never a false claim.
 //!
 //! decide() is total and deterministic: every observation maps to exactly
 //! one decision, and the driver may not override it.
@@ -63,6 +65,12 @@ pub struct Observation {
     pub max_steps: usize,
     /// The loop breaker fired on this step's action.
     pub loop_broken: bool,
+    /// The step's assist invocation exhausted the spec's assist budget
+    /// (ASSIST-DESIGN-STUDY.md §3.1 (iii)): the run fails as
+    /// FAIL/assist-budget, a termination distinct from loop-broken and
+    /// cap. Budget exhaustion is the spec's envelope binding, not a
+    /// claim and never a false claim.
+    pub assist_budget_exhausted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -132,6 +140,9 @@ pub fn decide(obs: &Observation) -> Decision {
         return finish(FinalVerdict::Success, false);
     }
 
+    if obs.assist_budget_exhausted {
+        return finish(FinalVerdict::Fail, false);
+    }
     if obs.loop_broken {
         return finish(FinalVerdict::Fail, false);
     }
@@ -154,6 +165,7 @@ mod tests {
             steps_used: 1,
             max_steps: 20,
             loop_broken: false,
+            assist_budget_exhausted: false,
         }
     }
 
@@ -225,6 +237,15 @@ mod tests {
         let mut o = obs();
         o.steps_used = 20;
         assert_eq!(decide(&o).verdict, Some(FinalVerdict::Fail));
+    }
+
+    #[test]
+    fn assist_budget_exhaustion_fails_without_a_false_claim() {
+        let mut o = obs();
+        o.assist_budget_exhausted = true;
+        let d = decide(&o);
+        assert_eq!(d.verdict, Some(FinalVerdict::Fail));
+        assert!(!d.false_claim);
     }
 
     #[test]

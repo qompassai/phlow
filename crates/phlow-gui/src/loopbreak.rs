@@ -80,6 +80,14 @@ pub fn canonical_key(action: &Action) -> String {
         Action::Scroll { direction } => format!("scroll:{}", dir(*direction)),
         Action::Wait => "wait".to_string(),
         Action::KeyboardEnter => "keyboard_enter".to_string(),
+        // An assist invocation is one canonical action in the model's
+        // stream (ASSIST-DESIGN-STUDY.md §2.3): invoking the same assist
+        // repeatedly is a streak/cycle like any other action, so the
+        // breaker still sees a stuck model. The driver's sub-steps
+        // inside one invocation are not fed — they are not model
+        // actions, and the invocation's internal bound caps them.
+        Action::AssistSliderSet { assist } => format!("assist:slider_set:{assist}"),
+        Action::AssistToggleSet { assist } => format!("assist:toggle_set:{assist}"),
         Action::Answer { .. } | Action::Status { .. } => "terminal".to_string(),
     }
 }
@@ -200,6 +208,28 @@ mod tests {
         let hit = hit.expect("ABABAB breaks");
         assert_eq!(hit.rule, BreakRule::Cycle { period: 2 });
         assert_eq!(hit.at_step, 6);
+    }
+
+    #[test]
+    fn repeated_assist_invocations_break_like_any_action() {
+        // The breaker counts assist invocations in the model's stream:
+        // a model re-invoking the same assist is stuck, however
+        // competent each individual invocation is mechanically.
+        let a = Action::AssistToggleSet {
+            assist: "adaptive_off".to_string(),
+        };
+        assert_eq!(canonical_key(&a), "assist:toggle_set:adaptive_off");
+        let s = Action::AssistSliderSet {
+            assist: "adaptive_off".to_string(),
+        };
+        assert_ne!(canonical_key(&a), canonical_key(&s));
+        let mut b = LoopBreaker::new();
+        for _ in 0..3 {
+            assert!(b.feed(&a).is_none());
+        }
+        let hit = b.feed(&a).expect("fourth identical invocation breaks");
+        assert_eq!(hit.rule, BreakRule::IdenticalStreak);
+        assert_eq!(hit.at_step, 4);
     }
 
     #[test]
