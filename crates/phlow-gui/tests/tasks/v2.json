@@ -1,0 +1,1 @@
+{"class":"validation","id":"V2","max_steps":20,"prompt":"Turn on Bluetooth","success":{"expected":"1","key":"bluetooth_on","kind":"settings_equals","ns":"global"}}

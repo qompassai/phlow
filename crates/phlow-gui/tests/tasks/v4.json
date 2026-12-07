@@ -1,0 +1,1 @@
+{"class":"validation","id":"V4","max_steps":20,"prompt":"Open the Clock app and tell me the names of the tabs at the bottom of the screen","success":{"kind":"answer_contains_all","terms":["Alarm","Clock","Timer","Stopwatch","Bedtime"]}}

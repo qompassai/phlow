@@ -1,0 +1,89 @@
+[
+ {
+  "action_type": "drag",
+  "start_coordinate": [
+   500,
+   930
+  ],
+  "end_coordinate": [
+   500,
+   297
+  ]
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ },
+ {
+  "action_type": "scroll",
+  "direction": "down"
+ }
+]
