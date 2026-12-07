@@ -29,6 +29,9 @@
 //! - [`READER_TOKENS_MAX`]: most tokens in one audience declaration.
 //! - [`POLICY_TOOLS_MAX`]: most tool contracts in one policy.
 //! - [`TOKEN_BYTES_MAX`]: longest accepted reader/group/token string.
+//! - [`MOUNTS_MAX`]: most mounts declared on one surface.
+//! - [`ALLOWLIST_MAX`]: most entries in one mount allowlist.
+//! - [`MOUNT_PATH_BYTES_MAX`]: longest accepted mount source/target.
 //!
 //! # Unsafe policy
 //!
@@ -42,6 +45,7 @@ pub mod gate;
 pub mod label;
 pub mod policy;
 pub mod snapshot;
+pub mod surface;
 pub mod trajectory;
 
 pub use error::FlowError;
@@ -52,6 +56,10 @@ pub use policy::Policy;
 pub use snapshot::{
     FoldCheckpoint, TrajectorySnapshot, export_snapshot, fold_checkpointed, seeded_trajectory,
     verify_snapshot,
+};
+pub use surface::{
+    MountFlow, MountOrigin, ProbeEvidence, ProbeOutcome, SurfaceBind, SurfaceBlock,
+    SurfaceDecision, SurfaceObservation, SurfacePass, SurfaceReason, SurfaceSpec, check_surface,
 };
 pub use trajectory::Trajectory;
 
@@ -68,6 +76,16 @@ pub const POLICY_TOOLS_MAX: usize = 512;
 
 /// Longest accepted reader id, group name, or token string, in bytes.
 pub const TOKEN_BYTES_MAX: usize = 128;
+
+/// Most bind mounts declared on one surface. A surface that needs
+/// more mounts than this is censused in parts, not waved through.
+pub const MOUNTS_MAX: usize = 64;
+
+/// Most entries in one surface mount allowlist.
+pub const ALLOWLIST_MAX: usize = 256;
+
+/// Longest accepted mount source or target path, in bytes.
+pub const MOUNT_PATH_BYTES_MAX: usize = 512;
 
 /// The reserved attention mark that denies a call outright. No
 /// authority may permit it and no remedy is offered for a contract
