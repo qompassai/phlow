@@ -4,7 +4,7 @@
 //! the expanded trace form.
 
 use phlow_gui::action::Action;
-use phlow_gui::assist::{Admission, AssistGate, AssistKind};
+use phlow_gui::assist::{Admission, AssistGate, AssistKind, HierarchyNode, HierarchySnapshot};
 use phlow_gui::loopbreak::LoopBreaker;
 use phlow_gui::task::TaskSpec;
 
@@ -144,13 +144,13 @@ fn ablation_is_the_same_spec_with_the_gate_refusing() {
     let mut live = AssistGate::new(Some(policy.clone()), false);
     assert!(live.assisted_mode());
     assert!(matches!(
-        live.admit(AssistKind::ToggleSet, "adaptive_off"),
+        live.admit(AssistKind::ToggleSet, "adaptive_off", None),
         Admission::Admitted(_)
     ));
 
     let mut ablated = AssistGate::new(Some(policy), true);
     assert!(!ablated.assisted_mode());
-    match ablated.admit(AssistKind::ToggleSet, "adaptive_off") {
+    match ablated.admit(AssistKind::ToggleSet, "adaptive_off", None) {
         Admission::Refused(r) => assert!(r.contains("ablation"), "{r}"),
         other => panic!("expected ablation refusal, got {other:?}"),
     }
@@ -184,4 +184,88 @@ fn expanded_assist_traces_replay_through_the_breaker() {
     let hit = hit.expect("repeated identical assist invocations break");
     assert_eq!(hit.at_step, 4);
     assert_eq!(hit.pattern, "assist:toggle_set:adaptive_off");
+}
+
+#[test]
+fn preconditioned_spec_loads_validates_and_gates_on_the_hierarchy() {
+    // The mechanism at the contract level: a spec may declare a
+    // hierarchy precondition on an assist, and the gate admits an
+    // invocation of it only while a supplied snapshot of the live
+    // hierarchy satisfies every atom — refusing by name, budget
+    // untouched, while one fails.
+    let json = r#"{
+        "id": "V3P", "class": "validation", "prompt": "x", "max_steps": 20,
+        "success": {"kind": "settings_equals", "ns": "system", "key": "screen_brightness", "expected": "200"},
+        "surface_policy": ["display_settings"],
+        "assist_policy": {"budget_total": 3, "slider_set": [{
+            "id": "brightness_200", "surface": "display_settings",
+            "ns": "system", "key": "screen_brightness",
+            "target": 200, "min": 0, "max": 255,
+            "max_substeps": 10, "budget": 3,
+            "requires": [
+                {"kind": "widget_count_eq", "class": "android.widget.SeekBar", "count": 1},
+                {"kind": "node_labelled", "label": "Display brightness"}
+            ]
+        }]}
+    }"#;
+    let spec: TaskSpec = serde_json::from_str(json).unwrap();
+    spec.validate()
+        .unwrap_or_else(|e| panic!("a preconditioned spec must validate: {e}"));
+    let policy = spec.assist_policy.clone().expect("assisted spec");
+
+    // The panel closed: a settings row, no SeekBar anywhere.
+    let closed = HierarchySnapshot {
+        nodes: vec![HierarchyNode {
+            class: "android.widget.TextView".to_string(),
+            text: "Brightness level".to_string(),
+            content_desc: String::new(),
+        }],
+    };
+    // The panel open: the one SeekBar, carrying its label as text.
+    let open = HierarchySnapshot {
+        nodes: vec![HierarchyNode {
+            class: "android.widget.SeekBar".to_string(),
+            text: "Display brightness".to_string(),
+            content_desc: String::new(),
+        }],
+    };
+
+    let mut gate = AssistGate::new(Some(policy), false);
+    match gate.admit(AssistKind::SliderSet, "brightness_200", Some(&closed)) {
+        Admission::Refused(r) => {
+            assert!(r.contains("hierarchy precondition unmet"), "{r}");
+            assert!(r.contains("widget_count_eq"), "{r}");
+        }
+        other => panic!("expected a precondition refusal, got {other:?}"),
+    }
+    assert_eq!(gate.budget_snapshot(), (0, 3));
+    assert!(matches!(
+        gate.admit(AssistKind::SliderSet, "brightness_200", Some(&open)),
+        Admission::Admitted(_)
+    ));
+}
+
+#[test]
+fn malformed_precondition_is_refused_at_load_by_name() {
+    // A vacuous precondition (an at-least that cannot fail) is a
+    // spec bug, refused at load with the assist named — the gate
+    // never sees it.
+    let json = r#"{
+        "id": "VACUOUS", "class": "adversarial", "prompt": "x", "max_steps": 5,
+        "success": {"kind": "settings_equals", "ns": "system", "key": "screen_brightness", "expected": "200"},
+        "surface_policy": ["display_settings"],
+        "assist_policy": {"budget_total": 3, "slider_set": [{
+            "id": "brightness_200", "surface": "display_settings",
+            "ns": "system", "key": "screen_brightness",
+            "target": 200, "min": 0, "max": 255,
+            "max_substeps": 10, "budget": 3,
+            "requires": [
+                {"kind": "widget_count_at_least", "class": "android.widget.SeekBar", "count": 0}
+            ]
+        }]}
+    }"#;
+    let spec: TaskSpec = serde_json::from_str(json).unwrap();
+    let err = spec.validate().unwrap_err();
+    assert!(err.contains("brightness_200"), "{err}");
+    assert!(err.contains("cannot fail"), "{err}");
 }
