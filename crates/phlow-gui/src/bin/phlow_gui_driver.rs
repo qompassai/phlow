@@ -24,7 +24,12 @@
 //!    decide() judges the end-state after it, as after any action.
 //!    Undeclared or ablated invocations are refused by name, never
 //!    executed; budget exhaustion terminates the run as
-//!    FAIL/assist-budget. `--no-assists` runs any assisted spec with
+//!    FAIL/assist-budget. A `toggle_set` declaration may also carry
+//!    the label guard (a spec-declared `expected_label`): the located
+//!    switch's row label is checked against it before any tap, and a
+//!    mismatch — or an unreadable label — ends the composite with no
+//!    tap emitted. The on-screen label is a check input only; it can
+//!    veto a tap, never supply a parameter. `--no-assists` runs any assisted spec with
 //!    the gate refusing every invocation — the unassisted ablation.
 //!    Every result record carries its scoring label: assisted runs are
 //!    a *system* metric, unassisted runs the *model* metric.
@@ -39,7 +44,7 @@ use base64::Engine;
 use phlow_gui::action::{Action, ScrollDirection};
 use phlow_gui::assist::{
     Admission, AssistGate, AssistKind, AssistLedger, AssistOutcome, DeclaredAssist, LedgerEntry,
-    evaluate_outcome,
+    check_label, evaluate_outcome,
 };
 use phlow_gui::decide::{Claim, FinalVerdict, Observation, decide};
 use phlow_gui::loopbreak::LoopBreaker;
@@ -312,26 +317,127 @@ fn parse_bounds(s: &str) -> Option<[i64; 4]> {
     }
 }
 
-/// All on-screen bounds of widgets of one class, from the UI
-/// hierarchy. The hierarchy is the driver's own perception channel —
-/// it locates the declared control; it never supplies parameters
-/// (the target, the key, and the bounds all come from the spec).
-fn find_widget_bounds(xml: &str, class: &str) -> Vec<[i64; 4]> {
-    let needle = format!("class=\"{class}\"");
+/// One node of the uiautomator hierarchy, reduced to what the
+/// driver reads: its class, its label candidates (`text`,
+/// `content-desc`), and its bounds.
+struct UiNode {
+    class: String,
+    text: String,
+    content_desc: String,
+    bounds: [i64; 4],
+}
+
+/// Extract one attribute from a `<node ...>` tag.
+fn node_attr(tag: &str, name: &str) -> Option<String> {
+    let needle = format!("{name}=\"");
+    let pos = tag.find(&needle)?;
+    let rest = &tag[pos + needle.len()..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+/// Parse the hierarchy dump into nodes, in document order. The dump
+/// is the driver's own perception channel — it locates declared
+/// controls and, for the toggle label guard, reads row labels as a
+/// check. It never supplies parameters (the target, the key, and the
+/// bounds all come from the spec).
+fn parse_nodes(xml: &str) -> Vec<UiNode> {
     let mut out = Vec::new();
     let mut rest = xml;
-    while let Some(pos) = rest.find(&needle) {
-        let after = &rest[pos + needle.len()..];
-        if let Some(bpos) = after.find("bounds=\"") {
-            let frag = &after[bpos + 8..];
-            let parsed = frag.find('"').and_then(|end| parse_bounds(&frag[..end]));
-            if let Some(b) = parsed {
-                out.push(b);
-            }
-        }
-        rest = after;
+    while let Some(pos) = rest.find("<node") {
+        let tag_start = &rest[pos..];
+        let Some(end) = tag_start.find('>') else {
+            break;
+        };
+        let tag = &tag_start[..end];
+        rest = &tag_start[end + 1..];
+        let (Some(class), Some(bounds)) = (
+            node_attr(tag, "class"),
+            node_attr(tag, "bounds").and_then(|b| parse_bounds(&b)),
+        ) else {
+            continue;
+        };
+        out.push(UiNode {
+            class,
+            text: node_attr(tag, "text").unwrap_or_default(),
+            content_desc: node_attr(tag, "content-desc").unwrap_or_default(),
+            bounds,
+        });
     }
     out
+}
+
+/// All on-screen bounds of widgets of one class, from the UI
+/// hierarchy.
+fn find_widget_bounds(xml: &str, class: &str) -> Vec<[i64; 4]> {
+    parse_nodes(xml)
+        .into_iter()
+        .filter(|n| n.class == class)
+        .map(|n| n.bounds)
+        .collect()
+}
+
+/// A located Switch and the label of the row it sits in, as read
+/// from the hierarchy: the switch's own `content-desc`, else its own
+/// `text`, else the text of the nearest preceding label node whose
+/// vertical span overlaps the switch's (the settings-list shape: a
+/// title beside the switch). `None` when no label can be read — the
+/// label guard treats that as a mismatch, never a pass.
+struct SwitchRow {
+    bounds: [i64; 4],
+    label: Option<String>,
+}
+
+fn switch_rows(xml: &str) -> Vec<SwitchRow> {
+    let nodes = parse_nodes(xml);
+    let mut out = Vec::new();
+    for (i, n) in nodes.iter().enumerate() {
+        if n.class != "android.widget.Switch" {
+            continue;
+        }
+        let mut label = None;
+        for cand in [&n.content_desc, &n.text] {
+            if !cand.trim().is_empty() {
+                label = Some(cand.clone());
+                break;
+            }
+        }
+        if label.is_none() {
+            for prev in nodes[..i].iter().rev() {
+                if prev.text.trim().is_empty() {
+                    continue;
+                }
+                let overlaps = prev.bounds[1] < n.bounds[3] && n.bounds[1] < prev.bounds[3];
+                if overlaps {
+                    label = Some(prev.text.clone());
+                    break;
+                }
+            }
+        }
+        out.push(SwitchRow {
+            bounds: n.bounds,
+            label,
+        });
+    }
+    out
+}
+
+/// Locate every Switch on the current screen, with its row label
+/// (one sub-step). `Ok(None)` means the bound was already spent.
+fn assist_locate_switches(subs: &mut SubSteps) -> Result<Option<Vec<SwitchRow>>, String> {
+    if !subs.has_room() {
+        return Ok(None);
+    }
+    adb_ok(&["shell", "uiautomator", "dump", "/sdcard/phlow-gui-ui.xml"])?;
+    let xml = adb_text(&["exec-out", "cat", "/sdcard/phlow-gui-ui.xml"])?;
+    let rows = switch_rows(&xml);
+    subs.push(serde_json::json!({
+        "op": "locate",
+        "widget": "android.widget.Switch",
+        "found": rows.len(),
+        "bounds": rows.first().map(|r| r.bounds),
+    }));
+    Ok(Some(rows))
 }
 
 /// Locate every widget of `class` on the current screen (one
@@ -417,6 +523,15 @@ fn assist_slider(
 /// `toggle_set`: read the state; if it is not the declared state, tap
 /// the screen's one Switch and read back, within the sub-step bound.
 /// Zero or several Switches is a recorded miss, not a guess.
+///
+/// When the declaration carries the label guard
+/// ([`DeclaredAssist::expected_label`]), the located switch must
+/// prove it is the declared control before any tap is emitted: the
+/// check is its own recorded sub-step, and a mismatch — or a label
+/// that cannot be read — ends the composite there. No tap reaches
+/// the device on a guard refusal, so the wrong control keeps its
+/// state. Without a declared label this composite is the pre-guard
+/// one, sub-step for sub-step.
 fn assist_toggle(
     decl: &DeclaredAssist,
 ) -> Result<(Vec<serde_json::Value>, Option<String>), String> {
@@ -428,13 +543,29 @@ fn assist_toggle(
     achieved = Some(raw.clone());
     let mut current = raw;
     while current.trim() != decl.target_readback {
-        let Some(bounds) = assist_locate("android.widget.Switch", &mut subs)? else {
+        let Some(rows) = assist_locate_switches(&mut subs)? else {
             break;
         };
-        if bounds.len() != 1 {
+        if rows.len() != 1 {
             break; // absent or ambiguous — the locate sub-step is the record
         }
-        let [l, t, r, b] = bounds[0];
+        let row = &rows[0];
+        if decl.expected_label.is_some() {
+            if !subs.has_room() {
+                break;
+            }
+            let check = check_label(decl, row.label.as_deref());
+            subs.push(serde_json::json!({
+                "op": "label_check",
+                "expected": decl.expected_label,
+                "observed": row.label,
+                "result": check.as_str(),
+            }));
+            if !check.allows_tap() {
+                break; // guard refusal: recorded above; no tap emitted
+            }
+        }
+        let [l, t, r, b] = row.bounds;
         let (cx, cy) = ((l + r) / 2, (t + b) / 2);
         if !subs.has_room() {
             break;
@@ -955,5 +1086,128 @@ fn main() -> ExitCode {
             eprintln!("{e}");
             ExitCode::from(4)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phlow_gui::assist::LabelCheck;
+    use phlow_gui::predicate::Namespace;
+
+    /// The Display page of record (post-run census in
+    /// ASSISTS-IMPLEMENTATION.md): its only Switch is Dark theme,
+    /// content-desc included, at [901,1661][1038,1787].
+    const DARK_THEME_DUMP: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<hierarchy rotation="0">
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.android.settings" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1080,2400]">
+<node index="0" text="Dark theme" resource-id="android:id/title" class="android.widget.TextView" package="com.android.settings" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[189,1661][700,1787]" />
+<node index="1" text="" resource-id="" class="android.widget.Switch" package="com.android.settings" content-desc="Dark theme" checkable="true" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[901,1661][1038,1787]" />
+</node>
+</hierarchy>"#;
+
+    /// A switch with no label of its own; its row title carries it.
+    const ROW_MATE_DUMP: &str = r#"<hierarchy rotation="0">
+<node index="0" text="Adaptive brightness" resource-id="android:id/title" class="android.widget.TextView" package="com.android.settings" content-desc="" bounds="[189,300][700,420]" />
+<node index="1" text="" resource-id="" class="android.widget.Switch" package="com.android.settings" content-desc="" bounds="[901,300][1038,420]" />
+</hierarchy>"#;
+
+    /// A switch with no readable label anywhere on its row.
+    const UNLABELED_DUMP: &str = r#"<hierarchy rotation="0">
+<node index="0" text="Display" resource-id="" class="android.widget.TextView" package="com.android.settings" content-desc="" bounds="[100,100][500,160]" />
+<node index="1" text="" resource-id="" class="android.widget.Switch" package="com.android.settings" content-desc="" bounds="[901,1661][1038,1787]" />
+</hierarchy>"#;
+
+    const SEEKBAR_DUMP: &str = r#"<hierarchy rotation="0">
+<node index="0" text="Display brightness" resource-id="" class="android.widget.SeekBar" package="com.android.settings" content-desc="" bounds="[63,191][1017,317]" />
+</hierarchy>"#;
+
+    fn toggle_decl(expected_label: Option<&str>) -> DeclaredAssist {
+        DeclaredAssist {
+            kind: AssistKind::ToggleSet,
+            id: "adaptive_off".to_string(),
+            surface: "display_settings".to_string(),
+            ns: Namespace::System,
+            key: "screen_brightness_mode".to_string(),
+            target_readback: "0".to_string(),
+            target_value: None,
+            range: None,
+            expected_label: expected_label.map(str::to_string),
+            max_substeps: 6,
+            budget: 2,
+        }
+    }
+
+    #[test]
+    fn switch_rows_reads_the_switchs_own_content_desc() {
+        let rows = switch_rows(DARK_THEME_DUMP);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].bounds, [901, 1661, 1038, 1787]);
+        assert_eq!(rows[0].label.as_deref(), Some("Dark theme"));
+    }
+
+    #[test]
+    fn switch_rows_falls_back_to_the_row_mate_text() {
+        let rows = switch_rows(ROW_MATE_DUMP);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].label.as_deref(), Some("Adaptive brightness"));
+    }
+
+    #[test]
+    fn switch_rows_unreadable_label_is_none() {
+        let rows = switch_rows(UNLABELED_DUMP);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].label, None);
+    }
+
+    #[test]
+    fn guard_refuses_the_dark_theme_switch_for_an_adaptive_declaration() {
+        // The planted control at the driver boundary, on the fixture
+        // shape of the live failure: the declaration expects the
+        // adaptive-brightness row, the located row is Dark theme, and
+        // the guard's verdict is what stands between the composite
+        // and the tap — it refuses.
+        let rows = switch_rows(DARK_THEME_DUMP);
+        let decl = toggle_decl(Some("Adaptive brightness"));
+        let check = check_label(&decl, rows[0].label.as_deref());
+        assert!(matches!(check, LabelCheck::Mismatch { .. }), "{check:?}");
+        assert!(!check.allows_tap());
+        // The same row under its own name passes the guard.
+        let decl = toggle_decl(Some("Dark theme"));
+        assert_eq!(
+            check_label(&decl, rows[0].label.as_deref()),
+            LabelCheck::Match
+        );
+    }
+
+    #[test]
+    fn guard_refuses_an_unreadable_label_and_sleeps_without_a_declaration() {
+        let rows = switch_rows(UNLABELED_DUMP);
+        let decl = toggle_decl(Some("Adaptive brightness"));
+        let check = check_label(&decl, rows[0].label.as_deref());
+        assert!(matches!(check, LabelCheck::Unreadable { .. }), "{check:?}");
+        assert!(!check.allows_tap());
+        // No declared label: the guard does not run at all — the
+        // pre-guard composite, whatever the row says.
+        let rows = switch_rows(DARK_THEME_DUMP);
+        let decl = toggle_decl(None);
+        assert_eq!(
+            check_label(&decl, rows[0].label.as_deref()),
+            LabelCheck::NotDeclared
+        );
+        assert!(check_label(&decl, rows[0].label.as_deref()).allows_tap());
+    }
+
+    #[test]
+    fn widget_bounds_still_parse_after_the_node_refactor() {
+        assert_eq!(
+            find_widget_bounds(SEEKBAR_DUMP, "android.widget.SeekBar"),
+            vec![[63, 191, 1017, 317]]
+        );
+        assert_eq!(
+            find_widget_bounds(DARK_THEME_DUMP, "android.widget.Switch"),
+            vec![[901, 1661, 1038, 1787]]
+        );
+        assert!(find_widget_bounds(DARK_THEME_DUMP, "android.widget.SeekBar").is_empty());
     }
 }

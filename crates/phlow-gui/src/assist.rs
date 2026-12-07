@@ -37,6 +37,16 @@
 //!   with assists disabled — the ablation path (iv) — via the same
 //!   gate, which then refuses every invocation by name.
 //!
+//! - **The toggle label guard** (follow-on (a) of the assists
+//!   implementation record, Owner ruling 2026-12-07): a `toggle_set`
+//!   declaration may carry a spec-declared `expected_label`. Before
+//!   tapping, the driver compares the located switch's on-screen row
+//!   label against it ([`check_label`]); a mismatch — or a label that
+//!   cannot be read at all — is a recorded miss and the tap is never
+//!   emitted. The label is spec-declared only: screen content is the
+//!   *check input*, never a parameter source, so the guard weakens no
+//!   part of the discipline above.
+//!
 //! The first set is exactly the two assists the evidence supports
 //! (study §2.5): `slider_set` and `toggle_set`. `scroll_until` is
 //! deliberately absent — deferred by the study, not forgotten.
@@ -104,6 +114,13 @@ pub struct ToggleAssist {
     pub key: String,
     /// The declared end state, as `settings get` reports it ("0"/"1").
     pub target: String,
+    /// Optional spec-declared expected row label (the label guard):
+    /// the driver taps only when the located switch's on-screen row
+    /// label matches it ([`check_label`]). Absent, no guard runs and
+    /// the composite behaves exactly as it did before the guard
+    /// existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_label: Option<String>,
     pub max_substeps: usize,
     pub budget: usize,
 }
@@ -140,6 +157,9 @@ pub struct DeclaredAssist {
     /// Sliders only: the numeric target and the setting's range.
     pub target_value: Option<i64>,
     pub range: Option<(i64, i64)>,
+    /// Toggles only: the spec-declared expected row label, when the
+    /// declaration carries the label guard.
+    pub expected_label: Option<String>,
     pub max_substeps: usize,
     pub budget: usize,
 }
@@ -223,6 +243,7 @@ impl AssistPolicy {
                 target_readback: s.target.to_string(),
                 target_value: Some(s.target),
                 range: Some((s.min, s.max)),
+                expected_label: None,
                 max_substeps: s.max_substeps,
                 budget: s.budget,
             });
@@ -237,6 +258,7 @@ impl AssistPolicy {
                 target_readback: t.target.clone(),
                 target_value: None,
                 range: None,
+                expected_label: t.expected_label.clone(),
                 max_substeps: t.max_substeps,
                 budget: t.budget,
             });
@@ -293,6 +315,14 @@ impl AssistPolicy {
                 return Err(format!(
                     "spec fault: assist '{}' max_substeps {} is outside 1..={MAX_SUBSTEPS} (refused, never clamped)",
                     d.id, d.max_substeps
+                ));
+            }
+            if let Some(label) = &d.expected_label
+                && label.trim().is_empty()
+            {
+                return Err(format!(
+                    "spec fault: assist '{}' declares an empty expected_label (a guard that can never match is a spec bug, refused at load)",
+                    d.id
                 ));
             }
             if d.budget == 0 || d.budget > MAX_PER_ASSIST_BUDGET {
@@ -448,6 +478,81 @@ pub fn evaluate_outcome(decl: &DeclaredAssist, facts: &Facts) -> AssistOutcome {
         AssistOutcome::Satisfied
     } else {
         AssistOutcome::Missed
+    }
+}
+
+/// Normalize a row label for the guard's comparison: trim, collapse
+/// every internal whitespace run to a single space, and fold case.
+/// Nothing else is forgiven — wording and punctuation must match
+/// exactly after normalization. This is the conservative end of the
+/// design space: a substring or fuzzy rule would let "Brightness"
+/// pass for both "Adaptive brightness" and "Brightness level", and
+/// ambiguity between neighbouring rows is precisely the failure the
+/// guard exists to prevent.
+pub fn normalize_label(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The label guard's verdict over one located switch row.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LabelCheck {
+    /// The declaration carries no expected label: no guard runs, and
+    /// the composite behaves exactly as before the guard existed.
+    NotDeclared,
+    /// The observed row label matches the declared expectation.
+    Match,
+    /// The observed row label is some other control's label: the tap
+    /// is refused — emitting it would be a side effect on the wrong
+    /// control.
+    Mismatch { expected: String, observed: String },
+    /// No label could be read from the row at all. An unreadable
+    /// label is a mismatch, never a pass: the guard exists to prove
+    /// the located switch is the declared control, and an unreadable
+    /// row proves nothing.
+    Unreadable { expected: String },
+}
+
+impl LabelCheck {
+    /// Only a matching label — or no guard at all — lets the
+    /// composite proceed to the tap.
+    pub fn allows_tap(&self) -> bool {
+        matches!(self, LabelCheck::NotDeclared | LabelCheck::Match)
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            LabelCheck::NotDeclared => "not_declared",
+            LabelCheck::Match => "match",
+            LabelCheck::Mismatch { .. } => "mismatch",
+            LabelCheck::Unreadable { .. } => "unreadable",
+        }
+    }
+}
+
+/// Run the label guard: the declaration's expected label (spec data)
+/// against the located row's observed label (screen data). The
+/// observed label is a check input only — it can veto a tap; it can
+/// never become a parameter, a target, or a verdict.
+pub fn check_label(decl: &DeclaredAssist, observed: Option<&str>) -> LabelCheck {
+    let Some(expected) = &decl.expected_label else {
+        return LabelCheck::NotDeclared;
+    };
+    match observed {
+        Some(obs)
+            if !obs.trim().is_empty() && normalize_label(obs) == normalize_label(expected) =>
+        {
+            LabelCheck::Match
+        }
+        Some(obs) if !obs.trim().is_empty() => LabelCheck::Mismatch {
+            expected: expected.clone(),
+            observed: obs.to_string(),
+        },
+        _ => LabelCheck::Unreadable {
+            expected: expected.clone(),
+        },
     }
 }
 
@@ -689,6 +794,83 @@ mod tests {
             "0".to_string(),
         );
         assert_eq!(evaluate_outcome(&decl, &f), AssistOutcome::Satisfied);
+    }
+
+    const GUARDED_POLICY_JSON: &str = r#"{
+        "budget_total": 2,
+        "toggle_set": [{
+            "id": "adaptive_off", "surface": "display_settings",
+            "ns": "system", "key": "screen_brightness_mode",
+            "target": "0", "expected_label": "Adaptive brightness",
+            "max_substeps": 6, "budget": 2
+        }]
+    }"#;
+
+    #[test]
+    fn toggle_declaration_carries_its_expected_label() {
+        let p: AssistPolicy = serde_json::from_str(GUARDED_POLICY_JSON).unwrap();
+        p.validate(&surfaces()).unwrap();
+        let decl = p.lookup("adaptive_off").unwrap();
+        assert_eq!(decl.expected_label.as_deref(), Some("Adaptive brightness"));
+        // A policy without the field declares no guard, unchanged.
+        let plain = policy();
+        assert_eq!(plain.lookup("adaptive_off").unwrap().expected_label, None);
+        assert_eq!(plain.lookup("brightness_max").unwrap().expected_label, None);
+    }
+
+    #[test]
+    fn empty_expected_label_is_a_load_fault() {
+        let mut p: AssistPolicy = serde_json::from_str(GUARDED_POLICY_JSON).unwrap();
+        p.toggle_set[0].expected_label = Some("  ".to_string());
+        let err = p.validate(&surfaces()).unwrap_err();
+        assert!(err.contains("empty expected_label"), "{err}");
+        assert!(err.contains("adaptive_off"), "{err}");
+    }
+
+    #[test]
+    fn label_check_semantics_are_exact_after_normalization() {
+        let p: AssistPolicy = serde_json::from_str(GUARDED_POLICY_JSON).unwrap();
+        let decl = p.lookup("adaptive_off").unwrap();
+        // The live failure of record: the located switch is Dark theme.
+        match check_label(&decl, Some("Dark theme")) {
+            LabelCheck::Mismatch { expected, observed } => {
+                assert_eq!(expected, "Adaptive brightness");
+                assert_eq!(observed, "Dark theme");
+            }
+            other => panic!("expected mismatch, got {other:?}"),
+        }
+        assert!(!check_label(&decl, Some("Dark theme")).allows_tap());
+        // Case and whitespace are forgiven; nothing else is.
+        assert_eq!(
+            check_label(&decl, Some("  adaptive   brightness ")),
+            LabelCheck::Match
+        );
+        assert!(check_label(&decl, Some("Adaptive brightness")).allows_tap());
+        // A substring is not a match: neighbouring rows stay distinct.
+        assert!(matches!(
+            check_label(&decl, Some("Brightness")),
+            LabelCheck::Mismatch { .. }
+        ));
+        // Unreadable is a mismatch, never a pass.
+        assert_eq!(
+            check_label(&decl, None),
+            LabelCheck::Unreadable {
+                expected: "Adaptive brightness".to_string()
+            }
+        );
+        assert!(matches!(
+            check_label(&decl, Some("  ")),
+            LabelCheck::Unreadable { .. }
+        ));
+        assert!(!check_label(&decl, None).allows_tap());
+        // No declared label: no guard runs (pre-guard behaviour).
+        let plain = policy();
+        let unguarded = plain.lookup("adaptive_off").unwrap();
+        assert_eq!(
+            check_label(&unguarded, Some("Dark theme")),
+            LabelCheck::NotDeclared
+        );
+        assert!(check_label(&unguarded, None).allows_tap());
     }
 
     #[test]

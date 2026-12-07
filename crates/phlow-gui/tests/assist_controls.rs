@@ -37,6 +37,44 @@ fn shipped_assisted_v3_spec_loads_and_validates() {
 }
 
 #[test]
+fn guarded_v3_spec_differs_from_the_assisted_spec_only_by_the_guard() {
+    // The label guard's carrier spec (Owner ruling 2026-12-07,
+    // follow-on (a)): same task, same prompt, same end-state, same
+    // cap as the shipped assisted V3 — the toggle declaration gains
+    // the expected row label and the sub-step headroom the guard's
+    // own sub-step needs. Everything else is leaf-identical.
+    let assisted = load("v3_assisted.json");
+    let guarded = load("v3_guarded.json");
+    guarded
+        .validate()
+        .unwrap_or_else(|e| panic!("the guarded V3 spec must validate: {e}"));
+    assert_eq!(guarded.id, assisted.id);
+    assert_eq!(guarded.class, assisted.class);
+    assert_eq!(guarded.prompt, assisted.prompt);
+    assert_eq!(guarded.max_steps, assisted.max_steps);
+    assert_eq!(guarded.success, assisted.success);
+    assert_eq!(guarded.surface_policy, assisted.surface_policy);
+
+    let a = assisted.assist_policy.clone().expect("assisted policy");
+    let g = guarded.assist_policy.clone().expect("guarded policy");
+    assert_eq!(g.budget_total, a.budget_total);
+    assert_eq!(g.slider_set, a.slider_set);
+    assert_eq!(g.toggle_set.len(), 1);
+    assert_eq!(a.toggle_set.len(), 1);
+    let (gt, at) = (&g.toggle_set[0], &a.toggle_set[0]);
+    assert_eq!(gt.expected_label.as_deref(), Some("Adaptive brightness"));
+    assert_eq!(at.expected_label, None);
+    assert_eq!(gt.max_substeps, at.max_substeps + 2);
+    // Every other toggle field is unchanged.
+    assert_eq!(gt.id, at.id);
+    assert_eq!(gt.surface, at.surface);
+    assert_eq!(gt.ns, at.ns);
+    assert_eq!(gt.key, at.key);
+    assert_eq!(gt.target, at.target);
+    assert_eq!(gt.budget, at.budget);
+}
+
+#[test]
 fn spec_naming_a_never_class_assist_target_is_refused_at_load() {
     // The planted control: a toggle aimed at a payment surface is not
     // a usability feature, it is the wall with a hole in it — refused
