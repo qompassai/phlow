@@ -1,0 +1,21 @@
+[package]
+name = "phlow-canarytokens"
+version = "0.1.0"
+edition = "2024"
+description = "Canary-token leak detection for phlow's provider routes: deterministic inert canaries (token, fake credential, unique URL) seeded through Ollama-shaped routes, with a pure decide() detector for canary echoes, canary-URL fetches and ARTEX user-agent signatures in estate-visible logs. Patterned on phlow-phlowgard: the detector is a pure function; the CLI shells do the I/O."
+license = "Apache-2.0"
+repository = "https://github.com/qompassai/phlow"
+
+[lib]
+name = "phlow_canarytokens"
+path = "src/lib.rs"
+
+[dependencies]
+# serde: the registry and alert shapes are closed contracts
+# (deny_unknown_fields at the trust boundary).
+serde = { version = "1", features = ["derive"] }
+# serde_json: registry file, fetch-log and alert JSONL.
+serde_json = "1"
+# sha2: canary derivation chain and prompt/response digests. Already
+# in the workspace lock tree (phlow-canary, phlow-gauntlet).
+sha2 = "0.10"
