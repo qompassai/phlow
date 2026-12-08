@@ -43,6 +43,20 @@
 //! annotation is never consulted in the allow/deny path. No
 //! inspector is configured by default, and none with a model
 //! behind it is built here.
+//!
+//! Revocation and policy epochs (proof-bound grants tranche,
+//! design of record
+//! `~/workspace/proof-bound-grants-20261208/DESIGN.md` §4.4–4.5):
+//! the gate holds revocation state — by passport id and by the
+//! `approval_id` claim binding a passport to its authorising
+//! `phlow-approval` record — and a revoked passport fails closed
+//! at its next use rather than riding to expiry. Passports whose
+//! lifetime exceeds [`EPOCH_REQUIRED_ABOVE_LIFETIME_SECS`] must
+//! carry an `epoch` claim equal to the gate's current policy
+//! epoch, so advancing the epoch retires outstanding long-lived
+//! passports at their next use. The gate stays **opt-in**: it
+//! exists only where an embedder configures one, exactly as
+//! before this tranche.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -276,9 +290,29 @@ pub struct Claims {
     pub jti: String,
     /// Optional per-passport call budget (H4 step budget).
     pub max_calls: Option<u64>,
+    /// Issued-at, unix seconds.
+    pub iat: u64,
     /// Expiry, unix seconds.
     pub exp: u64,
+    /// The `phlow-approval` record that authorised this passport,
+    /// when the issuer bound one (proof-bound grants tranche).
+    /// Revoking that approval record at the gate revokes every
+    /// passport carrying it.
+    pub approval_id: Option<String>,
+    /// The policy epoch the passport was issued under, when the
+    /// issuer stamped one. Long-lived passports must carry a
+    /// current epoch — see [`EPOCH_REQUIRED_ABOVE_LIFETIME_SECS`].
+    pub epoch: Option<u64>,
 }
+
+/// Above this lifetime (seconds), a passport must carry a policy
+/// epoch claim matching the gate's current epoch: long-lived
+/// authority re-validates against the epoch or dies, instead of
+/// riding out a policy change to its expiry. Short-lived
+/// passports are untouched — they expire before an epoch check
+/// would buy anything, and requiring the claim of them would
+/// break issuers that predate epochs.
+pub const EPOCH_REQUIRED_ABOVE_LIFETIME_SECS: u64 = 3600;
 
 fn string_list(payload: &Value, field: &str) -> Result<Vec<String>, String> {
     let Some(items) = payload.get(field).and_then(Value::as_array) else {
@@ -348,6 +382,26 @@ pub fn verify_token(token: &str, key: &VerifyingKey, now: u64) -> Result<Claims,
             .map(str::to_owned)
             .ok_or_else(|| format!("passport field {field} must be a string"))
     };
+    // Optional claims fail closed on a wrong type: a present but
+    // malformed approval_id/epoch must not silently verify as an
+    // absent one (the revocation and epoch checks key on them).
+    let approval_id = match payload.get("approval_id") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .ok_or("passport field approval_id must be a string")?
+                .to_owned(),
+        ),
+    };
+    let epoch = match payload.get("epoch") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_u64()
+                .ok_or("passport field epoch must be an unsigned integer")?,
+        ),
+    };
     Ok(Claims {
         iss: iss.to_owned(),
         sub: text("sub")?,
@@ -363,7 +417,10 @@ pub fn verify_token(token: &str, key: &VerifyingKey, now: u64) -> Result<Claims,
             .unwrap_or_default(),
         jti: text("jti")?,
         max_calls: payload.get("max_calls").and_then(Value::as_u64),
+        iat,
         exp,
+        approval_id,
+        epoch,
     })
 }
 
@@ -643,6 +700,19 @@ pub struct PassportGate {
     calls_per_jti: HashMap<String, u64>,
     inspector: Option<Box<dyn AdvisoryInspector>>,
     annotations: VecDeque<Annotation>,
+    /// Revoked passport ids (proof-bound grants tranche): a
+    /// revoked passport fails closed at its next use, not at its
+    /// expiry. Revocation state is exact, never evicted — a
+    /// revoked id must stay revoked for the gate's life.
+    revoked_jtis: HashSet<String>,
+    /// Revoked approval records: every passport carrying one of
+    /// these `approval_id` claims is refused at next use.
+    revoked_approvals: HashSet<String>,
+    /// The gate's current policy epoch. Long-lived passports
+    /// (lifetime above [`EPOCH_REQUIRED_ABOVE_LIFETIME_SECS`])
+    /// must carry this epoch; advancing it retires every
+    /// outstanding long-lived passport at its next use.
+    policy_epoch: u64,
 }
 
 impl PassportGate {
@@ -657,7 +727,35 @@ impl PassportGate {
             calls_per_jti: HashMap::new(),
             inspector: None,
             annotations: VecDeque::new(),
+            revoked_jtis: HashSet::new(),
+            revoked_approvals: HashSet::new(),
+            policy_epoch: 0,
         }
+    }
+
+    /// Revoke one passport by id (the approval queue's `Revoked`
+    /// transition, consumed by the gate). The passport fails
+    /// closed at its next presentation.
+    pub fn revoke_jti(&mut self, jti: &str) {
+        self.revoked_jtis.insert(jti.to_owned());
+    }
+
+    /// Revoke every passport issued under one approval record.
+    pub fn revoke_approval(&mut self, approval_id: &str) {
+        self.revoked_approvals.insert(approval_id.to_owned());
+    }
+
+    /// Advance (or set) the gate's policy epoch. Outstanding
+    /// long-lived passports stamped with an older epoch are
+    /// refused at their next use; short-lived passports are
+    /// unaffected.
+    pub fn set_policy_epoch(&mut self, epoch: u64) {
+        self.policy_epoch = epoch;
+    }
+
+    /// The gate's current policy epoch.
+    pub fn policy_epoch(&self) -> u64 {
+        self.policy_epoch
     }
 
     /// Attach an advisory inspector (H6). Advisory only.
@@ -702,10 +800,10 @@ impl PassportGate {
     /// the existing tool execution and hands the caller the
     /// verified claims; `Err(reason)` denies, with the
     /// stage named in the reason. Check order mirrors the
-    /// prototype's proxy: verify → holder → task → freshness →
-    /// step budget → scope → resource + argument scope → ceiling.
-    /// The advisory inspector runs last and cannot affect the
-    /// outcome.
+    /// prototype's proxy: verify, holder, revocation, policy
+    /// epoch, task, freshness, step budget, scope, resource and
+    /// argument scope, ceiling. The advisory inspector runs last
+    /// and cannot affect the outcome.
     #[allow(clippy::too_many_arguments)]
     pub fn check_claims(
         &mut self,
@@ -726,6 +824,30 @@ impl PassportGate {
         };
         if claims.sub != caller {
             return Err("passport: caller is not the passport holder".to_owned());
+        }
+        // Revocation (proof-bound grants tranche): checked before
+        // any state is spent (freshness, step budget), so a
+        // revoked passport dies at this presentation and consumes
+        // nothing on its way out.
+        if self.revoked_jtis.contains(&claims.jti)
+            || claims
+                .approval_id
+                .as_deref()
+                .is_some_and(|id| self.revoked_approvals.contains(id))
+        {
+            return Err("passport: revoked".to_owned());
+        }
+        // Policy-epoch re-check: a long-lived passport must carry
+        // the gate's current epoch. Short-lived passports expire
+        // on their own and are not epoch-checked.
+        if claims.exp.saturating_sub(claims.iat) > EPOCH_REQUIRED_ABOVE_LIFETIME_SECS {
+            match claims.epoch {
+                Some(epoch) if epoch == self.policy_epoch => {}
+                Some(_) => return Err("passport: policy epoch is stale".to_owned()),
+                None => {
+                    return Err("passport: long-lived passport carries no policy epoch".to_owned());
+                }
+            }
         }
         if tool == "flow_run" {
             let task = args.get("task").and_then(Value::as_str).unwrap_or("");
