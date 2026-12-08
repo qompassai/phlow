@@ -27,8 +27,9 @@ pub use solpi::{
     Admission, ArchiveEntry, ArchivedRange, CollapseReceipt, CompactReceipt, CompactStep,
     CompactionPlan, CompactionPolicy, ContextApiError, ContextEvent, ContextLedger, EventKind,
     EvidenceReducer, HarnessCompactError, PolicyError, ReducerError, ReductionOutcome,
-    ReductionProposal, SolpiAgentConfig, SolpiFeature, TallyAuthor, TallyEntry, UsageIndicator,
-    admit_tool_results, evaluate_compaction,
+    ComposedPlan, ItemKind, PruneConfig, PrunePlan, ReductionProposal, SolpiAgentConfig,
+    SolpiFeature, TallyAuthor, TallyEntry, TranscriptItem, UsageIndicator, admit_tool_results,
+    apply_prune, evaluate_compaction, evaluate_prune_then_compact, glob_match, plan_prune,
 };
 pub use system1::{
     Answer, BuiltQuestion, Criteria, EmbedError, Embedded, Embedder, Question, QuestionError,
