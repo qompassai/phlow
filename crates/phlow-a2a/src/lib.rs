@@ -13,6 +13,11 @@
 //! - [`server`]: a loopback-first HTTP/JSON-RPC server that serves
 //!   the card at `/.well-known/agent-card.json` and the task
 //!   operations, running an embedder-supplied executor per task.
+//! - [`grant`]: type-B step-up grants — single-use, act-bound,
+//!   approval-linked tokens that authorise one task acceptance
+//!   when the server is configured to require them, with tasks
+//!   bound to their creating caller (owner-checked reads,
+//!   cancels, continuations, and subscriptions).
 //! - [`client`]: a synchronous client for tasking external agents.
 //! - [`registry`]: external agents as policy destinations — sending
 //!   to one is a flow-gated action, decided by `phlow-phlowgard`
@@ -56,6 +61,7 @@
 #![forbid(unsafe_code)]
 
 pub mod client;
+pub mod grant;
 pub mod registry;
 pub mod server;
 pub mod store;
@@ -63,6 +69,10 @@ pub mod types;
 pub mod util;
 
 pub use client::{A2aClient, A2aError};
+pub use grant::{
+    GRANT_META_KEY, GrantAuditEvent, GrantAuditKind, GrantClaims, GrantGate, GrantMint,
+    acceptance_act_hash, issue_grant,
+};
 pub use registry::{ExternalAgent, ExternalRegistry, RegistryError};
 pub use server::{A2aServer, ExecCx, GateRejection, OutboundSink, ServerConfig, ServerHandle};
 pub use store::{StoreError, TaskStore};

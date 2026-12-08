@@ -495,7 +495,7 @@ fn case_store_roundtrip() -> Result<CaseReport, DriverError> {
     let mut failures = Vec::new();
     let mut store = TaskStore::new(88);
 
-    let created = match store.create(Message::text("m1", "do the thing"), NOW) {
+    let created = match store.create(Message::text("m1", "do the thing"), None, NOW) {
         Ok(task) => task,
         Err(e) => return Ok(CaseReport::fail(CASE, format!("create: {e}"), evidence)),
     };
@@ -611,7 +611,7 @@ fn case_store_roundtrip() -> Result<CaseReport, DriverError> {
 
     // Second task: the full legal chain to Completed.
     let mut completed_ok = false;
-    if let Ok(second) = store.create(Message::text("n1", "finish me"), NOW) {
+    if let Ok(second) = store.create(Message::text("n1", "finish me"), None, NOW) {
         completed_ok = store
             .transition(&second.id, TaskState::Working, None, NOW)
             .is_ok()
@@ -820,7 +820,7 @@ fn case_error_shape_typed_bounded() -> Result<CaseReport, DriverError> {
 
     // (4) Remote task is data only; the local store is untouched.
     let mut local = TaskStore::new(99);
-    let local_task = local.create(Message::text("local-1", "local work"), NOW);
+    let local_task = local.create(Message::text("local-1", "local work"), None, NOW);
     check(
         &mut failures,
         local_task.is_ok(),

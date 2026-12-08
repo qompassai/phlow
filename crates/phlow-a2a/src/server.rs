@@ -24,6 +24,18 @@
 //!   executor-initiated sends go through
 //!   [`ExecCx::send_message_gated`], which is decided by the gate
 //!   before the outbound sink is touched.
+//! - The bearer token authenticates *who* is calling and nothing
+//!   more. Every task records its creator as its owner, and the
+//!   task-scoped operations (get, list, cancel, resubscribe,
+//!   continuation) answer only the owner — any other caller gets
+//!   the task-not-found response, so a task's existence does not
+//!   leak across callers either.
+//! - When a step-up grant gate is configured
+//!   ([`ServerConfig::grant_gate`]), accepting a *new* task
+//!   additionally requires a single-use, act-bound grant
+//!   ([`crate::grant`]) minted against an operator approval; the
+//!   grant layer sits between schema validation and the
+//!   trajectory gate and never widens it.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -39,6 +51,7 @@ use phlow_phlowgard::gate::{BlockInfo, BlockReason, Decision};
 use phlow_phlowgard::label::LabelDelta;
 use phlow_phlowgard::{Policy, Trajectory};
 
+use crate::grant::{GRANT_META_KEY, GrantGate, acceptance_act_hash, unix_now_secs};
 use crate::store::{StoreError, TaskStore};
 use crate::types::{
     AgentCard, GetTaskParams, ListTasksParams, Message, Part, Role, SendMessageParams,
@@ -84,6 +97,15 @@ pub struct ServerConfig {
     /// before returning the task in its current (working) state.
     /// The task itself continues.
     pub request_timeout: Duration,
+    /// The step-up grant gate for task acceptance, when this
+    /// server requires proof-bound grants (design of record:
+    /// proof-bound grants tranche, increment 1). `None` (the
+    /// default) keeps bearer-token authentication as the only
+    /// acceptance check — the right posture for the co-located
+    /// loopback case. When set, a new task is accepted only
+    /// against a spent grant; the gate is shared so the embedder
+    /// can feed it approval revocations and read its audit log.
+    pub grant_gate: Option<Arc<Mutex<GrantGate>>>,
 }
 
 impl Default for ServerConfig {
@@ -97,6 +119,7 @@ impl Default for ServerConfig {
             outbound: None,
             extended_card: None,
             request_timeout: Duration::from_secs(120),
+            grant_gate: None,
         }
     }
 }
@@ -326,6 +349,7 @@ struct Shared {
     board: Option<Arc<Mutex<FocusBoard>>>,
     outbound: Option<Arc<dyn OutboundSink>>,
     request_timeout: Duration,
+    grant_gate: Option<Arc<Mutex<GrantGate>>>,
     executor: Arc<dyn AgentExecutor>,
     store: Mutex<TaskStore>,
     trajectories: Mutex<HashMap<String, Trajectory>>,
@@ -382,6 +406,7 @@ impl A2aServer {
             board: config.board,
             outbound: config.outbound,
             request_timeout: config.request_timeout,
+            grant_gate: config.grant_gate,
             executor,
             store: Mutex::new(TaskStore::new(boot_seed("phlow-a2a-store"))),
             trajectories: Mutex::new(HashMap::new()),
@@ -662,18 +687,18 @@ fn handle_connection(shared: Arc<Shared>, mut stream: TcpStream) -> std::io::Res
             handle_send(shared, &mut stream, &id, params, caller.as_deref(), false)
         }
         "SubscribeToTask" | "tasks/resubscribe" => {
-            handle_subscribe(shared, &mut stream, &id, params)
+            handle_subscribe(shared, &mut stream, &id, params, caller.as_deref())
         }
         "GetTask" | "tasks/get" => {
-            let result = rpc_get_task(&shared, params);
+            let result = rpc_get_task(&shared, params, caller.as_deref());
             write_rpc_result(&mut stream, &id, result)
         }
         "ListTasks" | "tasks/list" => {
-            let result = rpc_list_tasks(&shared, params);
+            let result = rpc_list_tasks(&shared, params, caller.as_deref());
             write_rpc_result(&mut stream, &id, result)
         }
         "CancelTask" | "tasks/cancel" => {
-            let result = rpc_cancel_task(&shared, params);
+            let result = rpc_cancel_task(&shared, params, caller.as_deref());
             write_rpc_result(&mut stream, &id, result)
         }
         "GetExtendedAgentCard" | "agent/getAuthenticatedExtendedCard" => {
@@ -767,13 +792,24 @@ fn task_not_found(id: &str) -> (i32, String, Option<serde_json::Value>) {
     )
 }
 
-fn rpc_get_task(shared: &Shared, params: serde_json::Value) -> RpcResult {
+/// Object-level authorisation for one task: the caller must be
+/// the task's recorded owner. A mismatch — or a task that does
+/// not exist — answers identically (task not found), so neither
+/// the task nor its existence crosses the caller boundary.
+fn owner_visible(store: &TaskStore, id: &str, caller: Option<&str>) -> bool {
+    store.owner_of(id) == Some(caller.map(str::to_owned))
+}
+
+fn rpc_get_task(shared: &Shared, params: serde_json::Value, caller: Option<&str>) -> RpcResult {
     let params: GetTaskParams = serde_json::from_value(params)
         .map_err(|err| (-32602, format!("invalid params: {err}"), None))?;
     let store = shared
         .store
         .lock()
         .map_err(|_| (-32603, "store lock poisoned".to_string(), None))?;
+    if !owner_visible(&store, &params.id, caller) {
+        return Err(task_not_found(&params.id));
+    }
     match store.get(&params.id, params.history_length) {
         Some(task) => {
             Ok(serde_json::to_value(task).map_err(|err| (-32603, err.to_string(), None))?)
@@ -782,23 +818,27 @@ fn rpc_get_task(shared: &Shared, params: serde_json::Value) -> RpcResult {
     }
 }
 
-fn rpc_list_tasks(shared: &Shared, params: serde_json::Value) -> RpcResult {
+fn rpc_list_tasks(shared: &Shared, params: serde_json::Value, caller: Option<&str>) -> RpcResult {
     let params: ListTasksParams = serde_json::from_value(params)
         .map_err(|err| (-32602, format!("invalid params: {err}"), None))?;
     let store = shared
         .store
         .lock()
         .map_err(|_| (-32603, "store lock poisoned".to_string(), None))?;
-    serde_json::to_value(store.list(&params)).map_err(|err| (-32603, err.to_string(), None))
+    serde_json::to_value(store.list_scoped(&params, Some(caller)))
+        .map_err(|err| (-32603, err.to_string(), None))
 }
 
-fn rpc_cancel_task(shared: &Shared, params: serde_json::Value) -> RpcResult {
+fn rpc_cancel_task(shared: &Shared, params: serde_json::Value, caller: Option<&str>) -> RpcResult {
     let params: TaskIdParams = serde_json::from_value(params)
         .map_err(|err| (-32602, format!("invalid params: {err}"), None))?;
     let mut store = shared
         .store
         .lock()
         .map_err(|_| (-32603, "store lock poisoned".to_string(), None))?;
+    if !owner_visible(&store, &params.id, caller) {
+        return Err(task_not_found(&params.id));
+    }
     match store.cancel(&params.id, &rfc3339_now()) {
         Ok(task) => Ok(serde_json::to_value(task).map_err(|err| (-32603, err.to_string(), None))?),
         Err(StoreError::NotFound(id)) => Err(task_not_found(&id)),
@@ -864,7 +904,7 @@ fn begin_task(
             .lock()
             .map_err(|_| (-32603, "store lock poisoned".to_string(), None))?;
         store
-            .create(message.clone(), &now)
+            .create(message.clone(), caller, &now)
             .map_err(|err| (-32603, err.to_string(), None))?
     };
     if let Some(policy) = &shared.policy {
@@ -1062,6 +1102,37 @@ fn handle_send(
     if let Some(existing_id) = params.message.task_id.clone() {
         return handle_continuation(shared, stream, id, params, caller, streaming, &existing_id);
     }
+    // Step-up grant layer (composition order: schema, then grant,
+    // then the trajectory gate inside the run). When a grant gate
+    // is configured, accepting a NEW task spends one act-bound
+    // grant; continuations are owner-checked instead (below) and
+    // never grant-gated — a grant authorises an acceptance, not a
+    // conversation.
+    if let Some(gate) = &shared.grant_gate {
+        let presented = params
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get(GRANT_META_KEY))
+            .and_then(serde_json::Value::as_str);
+        let message_value =
+            serde_json::to_value(&params.message).unwrap_or(serde_json::Value::Null);
+        let act_hash = acceptance_act_hash(&shared.agent_id, &message_value);
+        let spent = {
+            let Ok(mut gate) = gate.lock() else {
+                return write_rpc_error(
+                    stream,
+                    id.clone(),
+                    -32603,
+                    "grant gate lock poisoned",
+                    None,
+                );
+            };
+            gate.spend(presented, caller, &act_hash, unix_now_secs())
+        };
+        if let Err(reason) = spent {
+            return write_rpc_error(stream, id.clone(), -32099, &reason, None);
+        }
+    }
     // The subscription is attached right after task creation; a
     // terminal that lands in between is caught by the pump's
     // store-side terminal check, so no final state can be missed.
@@ -1099,7 +1170,13 @@ fn handle_continuation(
         let Ok(store) = shared.store.lock() else {
             return write_rpc_error(stream, id.clone(), -32603, "store lock poisoned", None);
         };
-        store.get(existing_id, None)
+        // Object-level authorisation: only the task's owner may
+        // continue it; anyone else gets the not-found answer.
+        if !owner_visible(&store, existing_id, caller) {
+            None
+        } else {
+            store.get(existing_id, None)
+        }
     };
     let Some(existing) = existing else {
         let (code, message, data) = task_not_found(existing_id);
@@ -1197,6 +1274,7 @@ fn handle_subscribe(
     stream: &mut TcpStream,
     id: &serde_json::Value,
     params: serde_json::Value,
+    caller: Option<&str>,
 ) -> std::io::Result<()> {
     let params: TaskIdParams = match serde_json::from_value(params) {
         Ok(params) => params,
@@ -1214,7 +1292,7 @@ fn handle_subscribe(
         let Ok(store) = shared.store.lock() else {
             return write_rpc_error(stream, id.clone(), -32603, "store lock poisoned", None);
         };
-        store.get(&params.id, None).is_some()
+        owner_visible(&store, &params.id, caller)
     };
     if !exists {
         let (code, message, data) = task_not_found(&params.id);
