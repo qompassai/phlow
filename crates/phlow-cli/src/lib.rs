@@ -280,6 +280,20 @@ fn serve(runtime: wiring::ProductionRuntime) -> Result<i32, String> {
             .map_err(|reason| format!("PHLOW_PHLOWGARD_POLICY ({path}): {reason}"))?;
         server.set_trajectory_gate(gate);
     }
+    // PTY session face (adoption P1, Owner ruling 2026-12-07):
+    // enabled only when the operator names a phlowgard policy
+    // file for `pty_spawn` in the environment. The policy must
+    // declare a contract for `pty_spawn`; a bad path, a
+    // malformed policy, or a missing contract is a startup
+    // error, never a silent disable. With the variable unset
+    // the `pty_*` tools refuse fail-closed: no gate, no spawn.
+    if let Ok(path) = std::env::var("PHLOW_PTY_POLICY") {
+        let text = std::fs::read_to_string(&path)
+            .map_err(|err| format!("PHLOW_PTY_POLICY ({path}): {err}"))?;
+        let service = phlow_mcp::PtyService::from_toml(&text)
+            .map_err(|reason| format!("PHLOW_PTY_POLICY ({path}): {reason}"))?;
+        server.set_pty_service(service);
+    }
     match phlow_mcp::serve_stdio(server) {
         Ok(()) => Ok(0),
         Err(error) => Err(error.to_string()),

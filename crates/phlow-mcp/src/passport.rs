@@ -93,6 +93,20 @@ pub const LABEL_BUNDLES: &[(&str, &[&str])] = &[
         ],
     ),
     ("run", &["flow_status", "flow_check", "flow_run"]),
+    // The PTY face (adoption P1, Owner ruling 2026-12-07): its
+    // own label, so no existing bundle widens. `flow_status`
+    // rides along, as it does in every bundle.
+    (
+        "pty",
+        &[
+            "flow_status",
+            "pty_spawn",
+            "pty_write",
+            "pty_read",
+            "pty_list",
+            "pty_kill",
+        ],
+    ),
 ];
 
 /// The tools of the bundle declared for `label`, if any.

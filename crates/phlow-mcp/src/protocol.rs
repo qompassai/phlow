@@ -203,6 +203,108 @@ static TOOL_SPECS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
                 .idempotent(false)
                 .open_world(false),
         },
+        ToolSpec {
+            name: "pty_spawn",
+            description: "Start a command on a fresh pseudo-terminal as a tracked session; spawn is authorised by the server's phlowgard gate (fail-closed) and the session is owned by your client identity",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string"},
+                    "args": {"type": "array", "items": {"type": "string"}},
+                    "workdir": {"type": "string"},
+                    "env": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "key": {"type": "string"},
+                                "value": {"type": "string"},
+                            },
+                            "required": ["key", "value"],
+                            "additionalProperties": false,
+                        },
+                    },
+                    "title": {"type": "string"},
+                    "description": {"type": "string"},
+                    "notify_on_exit": {"type": "boolean"},
+                    "timeout_seconds": {"type": "integer"},
+                },
+                "required": ["command", "args", "description"],
+                "additionalProperties": false,
+            }),
+            // A spawn creates a live process on the host: not a
+            // read, not idempotent; the world is the local host
+            // only (the estate face is closed-world throughout).
+            annotations: ToolAnnotations::new()
+                .read_only(false)
+                .destructive(false)
+                .idempotent(false)
+                .open_world(false),
+        },
+        ToolSpec {
+            name: "pty_write",
+            description: "Send raw input (text, newlines, control bytes) to a running session you own",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "data": {"type": "string"},
+                },
+                "required": ["id", "data"],
+                "additionalProperties": false,
+            }),
+            annotations: ToolAnnotations::new()
+                .read_only(false)
+                .destructive(false)
+                .idempotent(false)
+                .open_world(false),
+        },
+        ToolSpec {
+            name: "pty_read",
+            description: "Read buffered output lines from a session you own, oldest first, with offset/limit paging and a literal-substring pattern filter",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "offset": {"type": "integer"},
+                    "limit": {"type": "integer"},
+                    "pattern": {"type": "string"},
+                    "ignore_case": {"type": "boolean"},
+                },
+                "required": ["id"],
+                "additionalProperties": false,
+            }),
+            annotations: read_annotations(),
+        },
+        ToolSpec {
+            name: "pty_list",
+            description: "List your own tracked PTY sessions with status, pid, exit code, and buffered line count",
+            input_schema: json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false,
+            }),
+            annotations: read_annotations(),
+        },
+        ToolSpec {
+            name: "pty_kill",
+            description: "Terminate a session you own; cleanup=true also removes it from the session table",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "cleanup": {"type": "boolean"},
+                },
+                "required": ["id"],
+                "additionalProperties": false,
+            }),
+            // Termination is the destructive act of this face.
+            annotations: ToolAnnotations::new()
+                .read_only(false)
+                .destructive(true)
+                .idempotent(false)
+                .open_world(false),
+        },
     ]
 });
 
@@ -257,10 +359,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tool_catalog_is_the_seven_tool_surface() {
+    fn tool_catalog_is_the_twelve_tool_surface() {
         // The first three tools mirror Python `flow serve`; the four
         // `flow_attention_*` tools are the Rust port's joint-attention
         // extension (crate `phlow-attention`) and have no Python twin.
+        // The five `pty_*` tools are the PTY session face (adoption
+        // P1, Owner ruling 2026-12-07; crate `phlow-pty`).
         let specs = tool_specs();
         assert_eq!(
             specs.iter().map(|s| s.name).collect::<Vec<_>>(),
@@ -271,7 +375,12 @@ mod tests {
                 "flow_attention_alignment",
                 "flow_attention_decide",
                 "flow_attention_focus",
-                "flow_attention_publish"
+                "flow_attention_publish",
+                "pty_spawn",
+                "pty_write",
+                "pty_read",
+                "pty_list",
+                "pty_kill"
             ]
         );
         assert_eq!(
@@ -306,7 +415,7 @@ mod tests {
     #[test]
     fn rmcp_tools_match_the_catalog() {
         let tools = rmcp_tools();
-        assert_eq!(tools.len(), 7);
+        assert_eq!(tools.len(), 12);
         for (tool, spec) in tools.iter().zip(tool_specs()) {
             assert_eq!(tool.name, spec.name);
             assert_eq!(

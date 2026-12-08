@@ -65,6 +65,21 @@ name = "flow_attention_alignment"
 [[tools]]
 name = "flow_attention_decide"
 requires = { effects_contains = ["run-spent"] }
+
+[[tools]]
+name = "pty_spawn"
+
+[[tools]]
+name = "pty_write"
+
+[[tools]]
+name = "pty_read"
+
+[[tools]]
+name = "pty_list"
+
+[[tools]]
+name = "pty_kill"
 "#;
 
 static NONCE_SEQ: AtomicUsize = AtomicUsize::new(0);

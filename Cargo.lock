@@ -2051,6 +2051,7 @@ dependencies = [
  "phlow-attention",
  "phlow-json",
  "phlow-phlowgard",
+ "phlow-pty",
  "rmcp",
  "ryu",
  "serde_json",
@@ -2076,6 +2077,10 @@ dependencies = [
  "sha2 0.10.9",
  "toml",
 ]
+
+[[package]]
+name = "phlow-pty"
+version = "0.1.0"
 
 [[package]]
 name = "phlow-runtime"

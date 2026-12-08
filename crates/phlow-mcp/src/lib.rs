@@ -28,6 +28,7 @@ pub mod hybrid;
 pub mod json_ascii;
 pub mod passport;
 pub mod protocol;
+pub mod pty;
 pub mod schema;
 pub mod server;
 pub mod trajectory;
@@ -51,6 +52,7 @@ pub use protocol::{
     META_SERVER_INFO, METHOD_NOT_FOUND, MODERN_PROTOCOL_VERSION, PARSE_ERROR, SERVER_NAME,
     SERVER_VERSION, ToolSpec, rmcp_tool, rmcp_tools, tool_spec, tool_specs,
 };
+pub use pty::PtyService;
 pub use schema::validate_arguments;
 pub use server::{CallOutcome, FakeRuntime, McpRuntime, McpServer};
 pub use trajectory::{TRAJECTORIES_MAX, TrajectoryGate};

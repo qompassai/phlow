@@ -1,0 +1,7 @@
+[package]
+name = "phlow-pty"
+version = "0.1.0"
+description = "Bounded interactive PTY session management (spawn/write/read/list/kill) for the phlow MCP face; spawn is authorised by the adopting server's phlowgard gate"
+license = "Apache-2.0"
+repository = "https://github.com/qompassai/phlow"
+edition = "2024"

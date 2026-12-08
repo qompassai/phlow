@@ -15,6 +15,10 @@ phlow-attention = { version = "0.1.0", path = "../phlow-attention" }
 # Trajectory) the trajectory gate in src/trajectory.rs evaluates
 # per session at dispatch (SemFW follow-on, option A).
 phlow-phlowgard = { version = "0.1.0", path = "../phlow-phlowgard" }
+# phlow-pty: the PTY session mechanism behind the pty_* tools
+# (adoption P1, Owner ruling 2026-12-07); the phlowgard-gated
+# spawn and the session-ownership layer live in src/pty.rs.
+phlow-pty = { version = "0.1.0", path = "../phlow-pty" }
 # phlow-json: the narrowing layer for params/arguments objects. Wire frames
 # are parsed with plain serde_json (the serve loop already caps frames at
 # 1 MiB); nesting past serde_json's own recursion limit is a parse error.

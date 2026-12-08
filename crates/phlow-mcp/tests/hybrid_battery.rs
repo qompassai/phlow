@@ -42,7 +42,9 @@ const ISSUER_SEED: [u8; 32] = [7u8; 32];
 /// task argument of every `flow_run` call.
 const TASK_HASH: &str = "f51c362d5cc7defb17b2b1290bb8e9b5a4d7e1319f85b90741ff3f8578fc6bba";
 
-/// The trajectory battery's policy, unchanged: `flow_run` and
+/// The trajectory battery's policy, plus plain contracts for
+/// the five `pty_*` tools (catalog coverage since adoption P1):
+/// `flow_run` and
 /// `flow_check` each record a spent-effect on success and exclude
 /// that same effect (the cap shape); `flow_attention_decide`
 /// requires the run effect (the enablement shape).
@@ -74,6 +76,21 @@ name = "flow_attention_alignment"
 [[tools]]
 name = "flow_attention_decide"
 requires = { effects_contains = ["run-spent"] }
+
+[[tools]]
+name = "pty_spawn"
+
+[[tools]]
+name = "pty_write"
+
+[[tools]]
+name = "pty_read"
+
+[[tools]]
+name = "pty_list"
+
+[[tools]]
+name = "pty_kill"
 "#;
 
 static NONCE_SEQ: AtomicUsize = AtomicUsize::new(0);

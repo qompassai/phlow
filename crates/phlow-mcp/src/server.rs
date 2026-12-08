@@ -25,6 +25,7 @@ use crate::error::RuntimeError;
 use crate::hybrid::HybridGate;
 use crate::passport::PassportGate;
 use crate::protocol::{self, INTERNAL_ERROR, INVALID_PARAMS};
+use crate::pty::{PtyOutcome, PtyService};
 use crate::schema::validate_arguments;
 use crate::trajectory::{self, TrajectoryGate};
 use phlow_attention::{Focus, FocusBoard};
@@ -116,6 +117,14 @@ pub struct McpServer<R: McpRuntime> {
     /// there. See [`crate::trajectory`] for the session keying,
     /// lifecycle, and event mapping.
     trajectory_gate: Option<TrajectoryGate>,
+    /// The PTY session service (adoption P1). `None` = the
+    /// `pty_*` tools refuse fail-closed: at this face a spawn
+    /// exists only behind a phlowgard `decide()` verdict, and
+    /// with no service there is no gate to issue one. When set,
+    /// `pty_spawn` is authorised by the service's spawn gate and
+    /// the remaining `pty_*` tools are ownership-checked there.
+    /// See [`crate::pty`].
+    pty_service: Option<PtyService>,
     /// The hybrid gate (SemFW hybrid, stages H1/H2). When set it
     /// supersedes `trajectory_gate`: same dispatch position, but
     /// sessions may be snapshot-seeded and the store may be
@@ -133,6 +142,7 @@ impl<R: McpRuntime> McpServer<R> {
             passport_gate: None,
             trajectory_gate: None,
             hybrid_gate: None,
+            pty_service: None,
         }
     }
 
@@ -159,6 +169,18 @@ impl<R: McpRuntime> McpServer<R> {
     /// Configure the hybrid gate (operator-side act).
     pub fn set_hybrid_gate(&mut self, gate: HybridGate) {
         self.hybrid_gate = Some(gate);
+    }
+
+    /// Configure the PTY session service. Operator-side act:
+    /// the spawn gate's policy comes from operator
+    /// configuration, never from the client being gated.
+    pub fn set_pty_service(&mut self, service: PtyService) {
+        self.pty_service = Some(service);
+    }
+
+    /// The configured PTY session service, if any.
+    pub fn pty_service(&self) -> Option<&PtyService> {
+        self.pty_service.as_ref()
     }
 
     /// The configured hybrid gate, if any (a clone of the shared
@@ -437,6 +459,32 @@ impl<R: McpRuntime> McpServer<R> {
         args: &Map<String, Value>,
         caller: Option<&str>,
     ) -> CallOutcome {
+        if name.starts_with("pty_") {
+            // The PTY face is served from the session service,
+            // not the runtime. With no service configured the
+            // face is disabled and refuses fail-closed: a spawn
+            // exists only behind a phlowgard decide() verdict.
+            return match self.pty_service.as_mut() {
+                Some(service) => match service.call(name, args, caller) {
+                    PtyOutcome::Ok(result) => CallOutcome::Result {
+                        result,
+                        is_error: false,
+                    },
+                    PtyOutcome::ToolError(reason) => {
+                        let failed = serde_json::json!({"status": "error", "error": reason});
+                        CallOutcome::Result {
+                            result: failed,
+                            is_error: true,
+                        }
+                    }
+                    PtyOutcome::Refuse(reason) => CallOutcome::refusal(INVALID_PARAMS, reason),
+                },
+                None => CallOutcome::refusal(
+                    INVALID_PARAMS,
+                    "pty sessions are not enabled on this server",
+                ),
+            };
+        }
         if name.starts_with("flow_attention_") {
             // Attention tools are served from the coordination
             // board, not the runtime.
