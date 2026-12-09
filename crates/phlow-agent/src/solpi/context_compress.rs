@@ -21,6 +21,13 @@
 //! summaries. Sizes are measured from message content here, never
 //! trusted from caller claims.
 //!
+//! The same store also carries **excision** (SRGuard Tranche 1,
+//! Piece C): a security range rewrite that quarantines a span
+//! behind a typed marker with a logged record, originals archived
+//! for byte-for-byte restore. The record format lives in
+//! [`super::context_excise`]; the operation is
+//! [`CompressionStore::excise`].
+//!
 //! Disabled by default: every mutating operation refuses unless the
 //! caller enabled [`super::SolpiFeature::RangeCompression`] through
 //! [`super::SolpiAgentConfig::enable`].
@@ -28,6 +35,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use super::context_excise::{DETAIL_BYTES_MAX, ExcisionReason, ExcisionReceipt, ExcisionRecord};
 use super::context_prune::{ItemKind, PruneConfig, glob_match};
 use super::{SolpiAgentConfig, SolpiFeature};
 
@@ -203,6 +211,9 @@ pub enum CompressError {
     DuplicateMessage(u64),
     /// A summariser failed; its message is carried, bounded by Display.
     SummariserFailed(String),
+    /// An excision's detail text exceeds
+    /// [`super::context_excise::DETAIL_BYTES_MAX`].
+    ExcisionDetailTooLarge(usize),
 }
 
 impl fmt::Display for CompressError {
@@ -210,7 +221,9 @@ impl fmt::Display for CompressError {
         match self {
             CompressError::NotEnabled => write!(f, "range compression is not enabled"),
             CompressError::PermissionDenied => write!(f, "compress permission is deny"),
-            CompressError::NeedsApproval => write!(f, "compress permission is ask; approval required"),
+            CompressError::NeedsApproval => {
+                write!(f, "compress permission is ask; approval required")
+            }
             CompressError::EmptyRange => write!(f, "no message ids given"),
             CompressError::ModeSpan => write!(f, "span does not match the compression mode"),
             CompressError::NonContiguous => write!(f, "ids are not a contiguous in-order slice"),
@@ -220,10 +233,17 @@ impl fmt::Display for CompressError {
             CompressError::ArchiveFull => write!(f, "compressed-range archive is full"),
             CompressError::ArchiveBytesExceeded => write!(f, "archive byte cap would be exceeded"),
             CompressError::UnknownRange(id) => write!(f, "no archived range {id}"),
-            CompressError::InvalidLimit { pct } => write!(f, "pressure percentage {pct} outside 1..=100"),
+            CompressError::InvalidLimit { pct } => {
+                write!(f, "pressure percentage {pct} outside 1..=100")
+            }
             CompressError::MessagesFull => write!(f, "live message list is full"),
-            CompressError::DuplicateMessage(id) => write!(f, "message id {id} duplicates or is reserved"),
+            CompressError::DuplicateMessage(id) => {
+                write!(f, "message id {id} duplicates or is reserved")
+            }
             CompressError::SummariserFailed(msg) => write!(f, "summariser failed: {msg}"),
+            CompressError::ExcisionDetailTooLarge(n) => {
+                write!(f, "excision detail of {n} bytes exceeds the cap")
+            }
         }
     }
 }
@@ -418,7 +438,8 @@ impl CompressionStore {
         let range_id = self.next_range_id;
         self.next_range_id += 1;
         let summary_id = SUMMARY_ID_BASE - range_id;
-        let originals: Vec<CompressibleMessage> = self.live.drain(first..first + ids.len()).collect();
+        let originals: Vec<CompressibleMessage> =
+            self.live.drain(first..first + ids.len()).collect();
         let summary_message = CompressibleMessage {
             id: summary_id,
             turn: originals[0].turn,
@@ -469,6 +490,134 @@ impl CompressionStore {
             .collect::<Result<_, _>>()?;
         let summary = summariser.summarise(&selected)?;
         self.compress(ids, mode, &summary, approved, current_turn)
+    }
+
+    /// Excise the messages named by `ids` from the live
+    /// transcript (SRGuard Tranche 1, Piece C; the record format
+    /// is specified in [`super::context_excise`]).
+    ///
+    /// The span is replaced by a typed marker message and the
+    /// originals are archived exactly as a compression's are, so
+    /// [`CompressionStore::decompress`] restores them
+    /// byte-for-byte. The returned receipt carries the
+    /// [`ExcisionRecord`]; logging it is the caller's duty (the
+    /// record is the audit surface — an unlogged excision is a
+    /// silent context edit, the thing this design exists to
+    /// refuse).
+    ///
+    /// Validation order is part of the contract: feature gate,
+    /// permission, detail bound, span existence and contiguity,
+    /// excision protection, archive bounds — and no state changes
+    /// until every check has passed, so a refused excision is a
+    /// no-op.
+    ///
+    /// Protection differs from compression by design. Compression
+    /// is a context-economy act and honours the full P2 protection
+    /// model; excision is a security act whose safeguard is the
+    /// record plus reversibility, so the recency window, the
+    /// tagged flag, and the protected-tool list do not apply. Two
+    /// protections are absolute even here: pinned messages, and
+    /// user messages — the remedy targets content that entered
+    /// from tools, files, or external sources; a user turn is
+    /// never excisable.
+    pub fn excise(
+        &mut self,
+        ids: &[u64],
+        source_id: &str,
+        reason: ExcisionReason,
+        detail: &str,
+        approved: bool,
+    ) -> Result<ExcisionReceipt, CompressError> {
+        self.gate_permission(approved)?;
+        if ids.is_empty() {
+            return Err(CompressError::EmptyRange);
+        }
+        if detail.len() > DETAIL_BYTES_MAX {
+            return Err(CompressError::ExcisionDetailTooLarge(detail.len()));
+        }
+        let first = self
+            .live
+            .iter()
+            .position(|m| m.id == ids[0])
+            .ok_or(CompressError::UnknownMessage(ids[0]))?;
+        if first + ids.len() > self.live.len()
+            || self.live[first..first + ids.len()]
+                .iter()
+                .zip(ids.iter())
+                .any(|(m, id)| m.id != *id)
+        {
+            for id in ids {
+                if !self.live.iter().any(|m| m.id == *id) {
+                    return Err(CompressError::UnknownMessage(*id));
+                }
+            }
+            return Err(CompressError::NonContiguous);
+        }
+        let span = &self.live[first..first + ids.len()];
+        for message in span {
+            if message.pinned || message.kind == ItemKind::User {
+                return Err(CompressError::Protected(message.id));
+            }
+        }
+        if self.archive.len() >= RANGES_MAX {
+            return Err(CompressError::ArchiveFull);
+        }
+        let bytes_before: usize = span.iter().map(|m| m.content.len()).sum();
+        let archived_bytes: usize = self
+            .archive
+            .values()
+            .flat_map(|r| r.originals.iter().map(|m| m.content.len()))
+            .sum();
+        if archived_bytes + bytes_before > ARCHIVE_BYTES_MAX {
+            return Err(CompressError::ArchiveBytesExceeded);
+        }
+
+        let range_id = self.next_range_id;
+        let record = ExcisionRecord {
+            range_id,
+            message_ids: ids.to_vec(),
+            source_kind: ExcisionRecord::kind_token(span),
+            source_id: source_id.to_string(),
+            reason,
+            detail: detail.to_string(),
+            content_sha256: ExcisionRecord::content_digest(span),
+            bytes: bytes_before,
+            turn: span[0].turn,
+        };
+        let marker_text = record.marker_text();
+        let mode = if ids.len() == 1 {
+            CompressMode::Message
+        } else {
+            CompressMode::Range
+        };
+        self.next_range_id += 1;
+        let marker_id = SUMMARY_ID_BASE - range_id;
+        let originals: Vec<CompressibleMessage> =
+            self.live.drain(first..first + ids.len()).collect();
+        let marker = CompressibleMessage {
+            id: marker_id,
+            turn: originals[0].turn,
+            kind: ItemKind::Assistant,
+            tool: None,
+            content: marker_text,
+            pinned: false,
+            tagged: false,
+            file_refs: Vec::new(),
+        };
+        self.live.insert(first, marker);
+        self.archive.insert(
+            range_id,
+            ArchivedRange {
+                mode,
+                summary_id: marker_id,
+                originals,
+            },
+        );
+        Ok(ExcisionReceipt {
+            range_id,
+            marker_id,
+            record,
+        })
     }
 
     /// Restore an archived range's originals at the summary's

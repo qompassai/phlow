@@ -11,6 +11,11 @@
 //! - [`context_compact`]: online context compaction — completed steps
 //!   become compaction candidates under explicit economic and
 //!   window-pressure checks with named thresholds.
+//! - [`context_excise`]: logged context excision — a span is
+//!   quarantined behind a typed marker with an append-only
+//!   record, originals archived for byte-for-byte restore
+//!   (SRGuard Tranche 1, Piece C; the operation lives on the
+//!   compression store).
 //! - [`context_compress`]: reversible message-range compression —
 //!   ranges collapse into summaries with originals archived per
 //!   session for decompress / recompress. Opt-in, disabled by
@@ -50,6 +55,7 @@
 pub mod context_api;
 pub mod context_compact;
 pub mod context_compress;
+pub mod context_excise;
 pub mod context_prune;
 pub mod reducer;
 
@@ -62,9 +68,10 @@ pub use context_compact::{
     CompactStep, CompactionPlan, CompactionPolicy, PolicyError, evaluate_compaction,
 };
 pub use context_compress::{
-    CompressibleMessage, CompressError, CompressMode, CompressPermission, CompressPolicy,
-    CompressReceipt, CompressStats, CompressionStore, PressureLimit, Summariser,
+    CompressError, CompressMode, CompressPermission, CompressPolicy, CompressReceipt,
+    CompressStats, CompressibleMessage, CompressionStore, PressureLimit, Summariser,
 };
+pub use context_excise::{ExcisionReason, ExcisionReceipt, ExcisionRecord};
 pub use context_prune::{
     ComposedPlan, ItemKind, PruneConfig, PrunePlan, TranscriptItem, apply_prune,
     evaluate_prune_then_compact, glob_match, plan_prune,

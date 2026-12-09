@@ -18,6 +18,9 @@ phlow-inference = { version = "0.1.0", path = "../phlow-inference" }
 phlow-editor = { version = "0.2.0", path = "../phlow-editor" }
 # serde_json: conversation and memory payloads are JSON, like Python.
 serde_json = "1"
+# sha2: SHA-256 content digests for excision records (Piece C);
+# the version matches phlow-phlowgard's, already in the graph.
+sha2 = "0.10"
 # rusqlite: SQLite FTS5 memory store (bundled build, no system SQLite).
 # Pinned: the memory schema depends on exact FTS5 behavior.
 rusqlite = { version = "=0.37.0", features = ["bundled"] }
