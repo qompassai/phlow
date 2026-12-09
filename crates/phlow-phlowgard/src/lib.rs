@@ -26,6 +26,8 @@
 //! # Bounds
 //!
 //! - [`EVENTS_MAX`]: most events in one trajectory log.
+//! - The provenance bounds in [`provenance`] (corpus size,
+//!   match floor, map size).
 //! - [`READER_TOKENS_MAX`]: most tokens in one audience declaration.
 //! - [`POLICY_TOOLS_MAX`]: most tool contracts in one policy.
 //! - [`TOKEN_BYTES_MAX`]: longest accepted reader/group/token string.
@@ -45,6 +47,7 @@ pub mod gate;
 pub mod interceptor;
 pub mod label;
 pub mod policy;
+pub mod provenance;
 pub mod snapshot;
 pub mod surface;
 pub mod trajectory;
@@ -59,7 +62,12 @@ pub use interceptor::{
     interceptors_list, mutation_result, sanitizer_descriptor, validation_result,
 };
 pub use label::{Label, LabelDelta, LabelSnapshot, ReaderSet};
-pub use policy::Policy;
+pub use policy::{ArgProvenanceReq, Policy};
+pub use provenance::{
+    ArgValueProvenance, CorpusEntry, PROVENANCE_ATTENTION_MARK, ProvenanceMap, SourceKind,
+    SourceMatch, ValueClass, attention_marks, compute_provenance, excision_candidates,
+    provenance_cleared,
+};
 pub use snapshot::{
     FoldCheckpoint, TrajectorySnapshot, export_snapshot, fold_checkpointed, seeded_trajectory,
     verify_snapshot,

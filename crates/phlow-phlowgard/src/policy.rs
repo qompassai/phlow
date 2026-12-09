@@ -23,7 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::FlowError;
@@ -119,6 +119,25 @@ pub struct ToolContract {
     pub tags: Vec<String>,
 }
 
+/// A per-tool requirement on the provenance of the call's
+/// argument values (SRGuard Tranche 1, Piece B; see
+/// [`crate::provenance`]). The requirement is enforced by the
+/// runtime on the attention route — a violating call raises the
+/// `provenance` attention mark — never inside `decide()`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ArgProvenanceReq {
+    /// No requirement (the default): provenance is recorded,
+    /// never enforced.
+    #[default]
+    Any,
+    /// Every attributable argument value must be user-supplied.
+    User,
+    /// Every attributable argument value must be user-supplied
+    /// or user-delegated.
+    UserOrDelegated,
+}
+
 /// Pre-dispatch requirements on a tool call.
 ///
 /// `audience_contains` entries may be `$argument` placeholders —
@@ -142,6 +161,10 @@ pub struct Requires {
     /// Attention marks that need a live authority approval.
     #[serde(default)]
     pub attention: Vec<String>,
+    /// Requirement on the provenance of the call's argument
+    /// values (default `any`: recorded, not enforced).
+    #[serde(default)]
+    pub arg_provenance: ArgProvenanceReq,
 }
 
 /// A named message destination: who reads it, and the least trust a

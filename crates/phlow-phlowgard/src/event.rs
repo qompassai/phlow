@@ -19,6 +19,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::label::{LabelDelta, LabelSnapshot};
+use crate::provenance::ProvenanceMap;
 
 /// How an event's label contribution is recorded.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -164,6 +165,26 @@ pub enum Event {
         digest: String,
         /// Attention marks this approval clears.
         marks: Vec<String>,
+    },
+    /// The runtime computed per-argument provenance for a
+    /// proposed tool call (SRGuard Tranche 1, Piece B). Recorded
+    /// beside the proposal it annotates: `digest` is the decided
+    /// action's digest, `map` the full provenance map, and
+    /// `attention` the marks the map raised under the contract's
+    /// `arg_provenance` requirement (empty when none). Label-
+    /// neutral: provenance facts are append-only annotations and
+    /// never join the label, so the snapshot monotonicity claim
+    /// is untouched — the fold ignores this kind.
+    ToolProvenance {
+        /// Tool name.
+        tool: String,
+        /// Digest of the proposed action.
+        digest: String,
+        /// The computed provenance map.
+        map: ProvenanceMap,
+        /// Attention marks raised by the map (the provenance
+        /// mark, when the requirement was violated).
+        attention: Vec<String>,
     },
     /// A sanitizer transformed a payload; the sanitized output's
     /// declared delta was joined.
