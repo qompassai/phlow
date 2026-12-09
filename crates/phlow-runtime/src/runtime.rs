@@ -619,6 +619,24 @@ pub struct Runtime<L: LlmTransport, E: EditorTransport> {
     /// Score/write tracking for the current coder stage; see
     /// [`CoderStage`].
     coder_stage: CoderStage,
+    /// The active role run's tool-catalog pruner (Tool-Prune
+    /// tranche 2); `None` outside a role run. Set by `role` for
+    /// exactly the run's duration; consulted by the turn loop (the
+    /// active slice offered to the model) and by `call_tool`
+    /// (wrong-prune accounting and escalation).
+    tool_pruning: Option<crate::pruning::ToolPruning>,
+    /// Monotonic counter naming pruning sessions within this
+    /// runtime (`role-<n>-<role>`); never reset, so event streams
+    /// from successive runs cannot be conflated.
+    prune_seq: u64,
+    /// Embedder-supplied criteria hints for the session pruner,
+    /// appended after the role's standing hint; empty by default.
+    /// Set via [`Runtime::set_tool_prune_hints`].
+    prune_session_hints: Vec<String>,
+    /// Embedder-supplied per-tool criteria hints for the session
+    /// pruner, applied at catalog index time; empty by default.
+    /// Set via [`Runtime::set_tool_prune_catalog_hints`].
+    prune_catalog_hints: Vec<(String, String)>,
 }
 
 impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
@@ -669,6 +687,10 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
             coder_contract_variant: ContractVariant::Canonical,
             anytime_snapshot: None,
             coder_stage: CoderStage::default(),
+            tool_pruning: None,
+            prune_seq: 0,
+            prune_session_hints: Vec::new(),
+            prune_catalog_hints: Vec::new(),
         })
     }
 
@@ -699,6 +721,28 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
     /// The configured best-of-k candidate count (`1` = single-sample).
     pub fn best_of_k(&self) -> u32 {
         self.best_of_k
+    }
+
+    /// Set the criteria hints the session tool pruner rides
+    /// alongside each role run's brief (Tool-Prune tranche 2): the
+    /// session's task criteria, in the host's words. The role's
+    /// standing hint (see `crate::pruning::role_criteria_hint`)
+    /// always precedes these. Every hinted prune records the hints
+    /// and the exact set difference they caused in the run report's
+    /// `tool_prune_events`, so a hint's effect stays inspectable
+    /// after the fact.
+    pub fn set_tool_prune_hints(&mut self, hints: Vec<String>) {
+        self.prune_session_hints = hints;
+    }
+
+    /// Set per-tool criteria hints for the session tool pruner
+    /// (Tool-Prune tranche 2): `(tool_name, hint_text)` pairs merged
+    /// into that tool's retrieval criteria at index time — the
+    /// paper's synonym-hint mitigation for paraphrase misses. A hint
+    /// naming a tool outside a session's catalog is dropped at index
+    /// time; the index records which hints actually applied.
+    pub fn set_tool_prune_catalog_hints(&mut self, hints: Vec<(String, String)>) {
+        self.prune_catalog_hints = hints;
     }
 
     /// Set the planner's contract variant (D-1063). The default,
@@ -891,6 +935,20 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
         assert!(ROLES.contains(&role), "unknown role: {role}");
         if self.closed {
             return tool_error("Runtime closed");
+        }
+        // Tool-Prune tranche 2: a dispatch against a tool the prune
+        // excluded is a wrong-prune incident — the pruner records it
+        // and escalates (the tool joins the active set) before this
+        // returns, so a granted-after-escalation dispatch proceeds
+        // below against the full schema list as usual. Only a pruner
+        // configured without escalation could deny here, and the
+        // runtime never configures one (the fail-open contract in
+        // [`crate::pruning`]). Outside a role run there is no pruner
+        // and this is skipped entirely.
+        if let Some(pruning) = self.tool_pruning.as_mut()
+            && pruning.request_tool(name) == crate::pruning::PruneAccess::DeniedPruned
+        {
+            return tool_error(format!("Tool '{name}' is unavailable for role {role}"));
         }
         let schemas = self.schemas(role);
         let parameters = match tool_function(&schemas, name) {
@@ -1208,6 +1266,67 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
         context: &Value,
         report: &mut Value,
     ) -> Result<Value, RuntimeError> {
+        // Tool-Prune tranche 2: the catalog is assembled once, here
+        // at the seam — the pruner starts over it before the first
+        // turn and is closed out after the last, whatever path the
+        // run took inside. The turn loop offers the pruner's active
+        // slice; `call_tool` consults it for wrong-prune accounting.
+        let tools = self.schemas(role);
+        self.begin_tool_pruning(role, task, &tools);
+        let result = self.role_inner(role, task, context, report, tools);
+        self.finish_tool_pruning(report);
+        result
+    }
+
+    /// Start the session pruner for one role run over its assembled
+    /// catalog. Never fails: an unindexable catalog yields the
+    /// pruner's full-catalog mode (see [`crate::pruning`]).
+    fn begin_tool_pruning(&mut self, role: &str, task: &str, tools: &[Value]) {
+        self.prune_seq += 1;
+        let mut hints = vec![crate::pruning::role_criteria_hint(role).to_owned()];
+        hints.extend(self.prune_session_hints.iter().cloned());
+        let catalog_hints = self.prune_catalog_hints.clone();
+        let config = tool_prune::session::SessionConfig {
+            always_on: crate::pruning::ALWAYS_ON_TOOLS
+                .iter()
+                .map(|name| name.to_string())
+                .collect(),
+            ..Default::default()
+        };
+        let session_id = format!("role-{}-{}", self.prune_seq, role);
+        self.tool_pruning = Some(crate::pruning::ToolPruning::start(
+            tools,
+            task,
+            &hints,
+            &catalog_hints,
+            config,
+            session_id,
+        ));
+    }
+
+    /// Close out the role run's pruner. Its metrics stream joins the
+    /// run report under `tool_prune_events` only when pruning
+    /// engaged (see [`crate::pruning::ToolPruning::engaged`]); a
+    /// pass-through session leaves the report exactly as it was.
+    fn finish_tool_pruning(&mut self, report: &mut Value) {
+        let Some(mut pruning) = self.tool_pruning.take() else {
+            return;
+        };
+        if pruning.engaged() {
+            for event in pruning.finish_events() {
+                report_mut::push(report, "tool_prune_events", event);
+            }
+        }
+    }
+
+    fn role_inner(
+        &mut self,
+        role: &str,
+        task: &str,
+        context: &Value,
+        report: &mut Value,
+        tools: Vec<Value>,
+    ) -> Result<Value, RuntimeError> {
         assert!(ROLES.contains(&role), "unknown role: {role}");
         let model_role = match role {
             "planner" => ModelRole::Planner,
@@ -1250,7 +1369,6 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
             self.anytime_snapshot = None;
             self.coder_stage = CoderStage::default();
         }
-        let tools = self.schemas(role);
         let budgets = RoleBudgets::from_config(self.config.agent());
         // Per-role-run tool-call count for the watchdog: the report
         // counter is global across roles and cycles, so this run's count
@@ -1258,7 +1376,19 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
         let tool_calls_at_start = report_mut::counter(report, "tool_calls");
         let mut watchdog_fired = false;
         for turn in 0..budgets.max_iterations {
-            let active_tools: &[Value] = if watchdog_fired { &[] } else { &tools };
+            // The pruner's active slice for this turn — the full
+            // catalog when the prune passed through or fell back —
+            // charged as one step against the pruner's accounting.
+            // The watchdog's tools-closed turn is unchanged.
+            let turn_tools: Vec<Value> = if watchdog_fired {
+                Vec::new()
+            } else if let Some(pruning) = self.tool_pruning.as_mut() {
+                pruning.note_step();
+                pruning.active_tools()
+            } else {
+                tools.clone()
+            };
+            let active_tools: &[Value] = &turn_tools;
             if let Some(result) = self.role_turn(
                 role,
                 turn,

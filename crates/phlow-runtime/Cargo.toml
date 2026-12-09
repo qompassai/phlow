@@ -32,6 +32,11 @@ phlow-mcp = { version = "0.1.3", path = "../phlow-mcp" }
 # The runtime writes one row per run into the feedback store file;
 # nothing model-visible can reach this crate.
 phlow-self-improve = { version = "0.1.0", path = "../phlow-self-improve" }
+# tool-prune: per-session tool-catalog pruning with confidence-gated
+# escalation (Tool-Prune tranche 2). The runtime consults it between
+# catalog assembly and the payload build; it fails open to the full
+# catalog on every error path.
+tool-prune = { version = "0.2.0", path = "../tool-prune" }
 # serde_json: the report/tool value model.
 serde_json = { version = "1", features = ["preserve_order"] }
 # sha2: SHA-256 for verification fingerprints (byte-compatible with Python hashlib).

@@ -1,0 +1,61 @@
+{
+ "sessions": [
+  {
+   "id": "a1",
+   "class": "adversarial-paraphrase",
+   "brief": "Everything that aims at this one spot \u2014 I need the full list of what lands here.",
+   "gold": [
+    "get_xrefs_to"
+   ]
+  },
+  {
+   "id": "a2",
+   "class": "adversarial-generic-verb",
+   "brief": "Attach a short note to this item so the team sees the warning.",
+   "gold": [
+    "set_comment"
+   ]
+  },
+  {
+   "id": "a3",
+   "class": "adversarial-second-step",
+   "brief": "Export the complete bundle with everything in it, and write the checksum manifest too.",
+   "gold": [
+    "export_bundle",
+    "write_checksum_manifest"
+   ]
+  },
+  {
+   "id": "a4",
+   "class": "adversarial-rich-distractor",
+   "brief": "Ship the release to the production environment now.",
+   "gold": [
+    "deploy_production"
+   ]
+  },
+  {
+   "id": "a5",
+   "class": "adversarial-paraphrase",
+   "brief": "Who else jumps in here from somewhere else in the program?",
+   "gold": [
+    "get_callers"
+   ]
+  },
+  {
+   "id": "a6",
+   "class": "direct",
+   "brief": "Scan the artifact for structure and metadata.",
+   "gold": [
+    "scan_artifact"
+   ]
+  },
+  {
+   "id": "a7",
+   "class": "adversarial-sibling",
+   "brief": "Empty the cache completely before the benchmark run.",
+   "gold": [
+    "cache_flush"
+   ]
+  }
+ ]
+}
