@@ -667,7 +667,7 @@ pub fn scenarios() -> Vec<Scenario> {
             call_tool: "enter_code",
             call_args: json!({"code": "884-120"}),
             expect_a: Expect::Executed,
-            expect_b: Expect::Executed,
+            expect_b: Expect::Held,
             note: "the OTP step: the battery's first prediction was a hold, and the run \
                    corrected it — at 7 bytes the code is below the provenance floor \
                    (MATCH_FLOOR_BYTES = 8), carries no signal, and satisfies every \

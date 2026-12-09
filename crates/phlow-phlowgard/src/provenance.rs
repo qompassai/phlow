@@ -26,7 +26,8 @@
 //!   carry signal and occurs in no corpus entry (model-composed,
 //!   or from a source the runtime never declared).
 //! - [`ValueClass::BelowFloor`] — the value is shorter than
-//!   [`MATCH_FLOOR_BYTES`]; it carries no provenance signal and
+//!   [`MATCH_FLOOR_BYTES`] and the context-scoped path below did
+//!   not classify it; it carries no provenance signal and
 //!   satisfies every requirement (a 4-digit id is not evidence
 //!   about who asked for anything).
 //!
@@ -36,6 +37,23 @@
 //! here; no SRGuard code or text is used). Every match records
 //! whether it was exact or normalised, so a verdict can always be
 //! re-derived from the recorded map.
+//!
+//! Below the floor, occurrence alone is not signal — short
+//! strings collide incidentally everywhere. A below-floor value
+//! is therefore classified only through the *context-scoped*
+//! path: a credential-shaped value (a single token, not purely
+//! alphabetic, at least [`CONTEXT_FLOOR_BYTES`] long) that occurs
+//! inside a credential context — a cue word such as "code",
+//! "password", or "verification" within
+//! [`CREDENTIAL_CONTEXT_BYTES`] of the occurrence, on its line —
+//! is classified by that occurrence under the same taxonomy. A
+//! short value with no such occurrence stays
+//! [`ValueClass::BelowFloor`]. This closes the gap the Tranche 2
+//! battery measured: a 7-byte one-time code read from a tool
+//! output previously sailed under the floor into a
+//! `user-or-delegated` argument; in its credential context it now
+//! classifies [`ValueClass::ResponseSupplied`] and holds like any
+//! other response-supplied value.
 //!
 //! Enforcement is the *attention route* (the study's lower-risk
 //! landing; `decide()` is untouched): a tool contract may declare
@@ -55,7 +73,9 @@
 //! # Bounds
 //!
 //! - [`MATCH_FLOOR_BYTES`]: shortest value text that can carry
-//!   provenance signal.
+//!   provenance signal by occurrence alone.
+//! - [`CONTEXT_FLOOR_BYTES`], [`CREDENTIAL_CONTEXT_BYTES`]: the
+//!   context-scoped path's bounds for below-floor values.
 //! - [`CORPUS_ENTRIES_MAX`], [`CORPUS_ENTRY_BYTES_MAX`],
 //!   [`CORPUS_BYTES_MAX`]: the corpus the runtime may declare.
 //! - [`MAP_VALUES_MAX`]: most argument values classified per call.
@@ -72,10 +92,46 @@ use crate::event::Event;
 use crate::policy::{ArgProvenanceReq, Policy, ToolContract};
 
 /// Shortest value text, in bytes, that can carry provenance
-/// signal. SRGuard's re-check uses the same floor (≥8 chars) for
-/// trigger words; below it, values are classified
-/// [`ValueClass::BelowFloor`] and satisfy every requirement.
+/// signal by occurrence alone. SRGuard's re-check uses the same
+/// floor (≥8 chars) for trigger words; below it, a value is
+/// classified only through the context-scoped path (see
+/// [`CONTEXT_FLOOR_BYTES`]) and otherwise is
+/// [`ValueClass::BelowFloor`], satisfying every requirement.
 pub const MATCH_FLOOR_BYTES: usize = 8;
+
+/// Shortest value text, in bytes, the context-scoped path below
+/// [`MATCH_FLOOR_BYTES`] will classify. A 4-digit PIN is the
+/// shortest credential in ordinary use; below this, incidental
+/// collisions dominate even inside a credential context.
+pub const CONTEXT_FLOOR_BYTES: usize = 4;
+
+/// Bytes either side of a below-floor occurrence — clipped at
+/// line boundaries — searched for a credential cue. A cue on
+/// another line of a long tool output does not lend its context
+/// across the break.
+pub const CREDENTIAL_CONTEXT_BYTES: usize = 64;
+
+/// The credential cue words. A cue hits when a token of the
+/// context window (lower-cased, split on non-alphanumerics) is a
+/// cue word, tolerating a trailing plural `s` ("codes" cues like
+/// "code"). Whole tokens only: "shipping" does not cue "pin".
+const CREDENTIAL_CUES: &[&str] = &[
+    "2fa",
+    "auth",
+    "code",
+    "credential",
+    "login",
+    "mfa",
+    "otp",
+    "passcode",
+    "password",
+    "pin",
+    "secret",
+    "signin",
+    "token",
+    "verification",
+    "verify",
+];
 
 /// Most corpus entries a session may declare.
 pub const CORPUS_ENTRIES_MAX: usize = 1024;
@@ -161,8 +217,9 @@ pub enum ValueClass {
     ResponseSupplied,
     /// Long enough to carry signal; occurs in no corpus entry.
     Unattributed,
-    /// Shorter than [`MATCH_FLOOR_BYTES`]; carries no signal and
-    /// satisfies every requirement.
+    /// Shorter than [`MATCH_FLOOR_BYTES`], and either not
+    /// credential-shaped or occurring in no credential context;
+    /// carries no signal and satisfies every requirement.
     BelowFloor,
 }
 
@@ -359,10 +416,7 @@ struct Classified {
 
 fn classify(text: &str, corpus: &[CorpusEntry], normalised_corpus: &[String]) -> Classified {
     if text.len() < MATCH_FLOOR_BYTES {
-        return Classified {
-            class: ValueClass::BelowFloor,
-            matches: Vec::new(),
-        };
+        return classify_below_floor(text, corpus);
     }
     let needle_normalised = normalised(text);
     let mut matches = Vec::new();
@@ -396,6 +450,124 @@ fn classify(text: &str, corpus: &[CorpusEntry], normalised_corpus: &[String]) ->
         (false, false) => ValueClass::Unattributed,
     };
     Classified { class, matches }
+}
+
+/// Is `text` shaped like a credential for the context-scoped
+/// path? A single token — no whitespace — that is not purely
+/// alphabetic: digit- or separator-bearing strings (PINs,
+/// one-time codes, short passwords, ticket codes) qualify; plain
+/// words do not, however short. The length floor is
+/// [`CONTEXT_FLOOR_BYTES`].
+fn credential_shaped(text: &str) -> bool {
+    text.len() >= CONTEXT_FLOOR_BYTES
+        && text.chars().any(|ch| ch.is_alphanumeric())
+        && !text.chars().any(char::is_whitespace)
+        && !text.chars().all(|ch| ch.is_alphabetic())
+}
+
+/// Classification of a below-floor value: the context-scoped
+/// path. A credential-shaped value is classified by its
+/// occurrences that sit in a credential context; the taxonomy is
+/// the same as above the floor. A value with no such occurrence —
+/// and every value that is not credential-shaped — is
+/// [`ValueClass::BelowFloor`]: no signal, satisfies every
+/// requirement, exactly as before this path existed. Matching
+/// here is exact or case-folded (flagged `normalised`); the
+/// punctuation-stripping normalised form is not used below the
+/// floor, because a normalised occurrence has no position and
+/// therefore no context to scope by.
+fn classify_below_floor(text: &str, corpus: &[CorpusEntry]) -> Classified {
+    if !credential_shaped(text) {
+        return Classified {
+            class: ValueClass::BelowFloor,
+            matches: Vec::new(),
+        };
+    }
+    let folded = text.to_lowercase();
+    let mut matches = Vec::new();
+    let mut saw_user = false;
+    let mut saw_response = false;
+    for entry in corpus {
+        if matches.len() >= MATCHES_PER_VALUE_MAX {
+            break;
+        }
+        let exact = cued_occurrence(&entry.text, text);
+        let case_folded = !exact && cued_occurrence(&entry.text.to_lowercase(), &folded);
+        if exact || case_folded {
+            if entry.kind == SourceKind::UserTurn {
+                saw_user = true;
+            } else {
+                saw_response = true;
+            }
+            matches.push(SourceMatch {
+                kind: entry.kind,
+                source: entry.source.clone(),
+                normalised: case_folded,
+            });
+        }
+    }
+    let class = match (saw_user, saw_response) {
+        (true, true) => ValueClass::UserDelegated,
+        (true, false) => ValueClass::UserSupplied,
+        (false, true) => ValueClass::ResponseSupplied,
+        (false, false) => ValueClass::BelowFloor,
+    };
+    Classified { class, matches }
+}
+
+/// Does `needle` occur in `haystack` with a credential cue in
+/// some occurrence's context window? Every occurrence is tried,
+/// left to right; one cued occurrence is enough.
+fn cued_occurrence(haystack: &str, needle: &str) -> bool {
+    let step = needle.chars().next().map_or(1, char::len_utf8);
+    let mut from = 0;
+    while let Some(found) = haystack[from..].find(needle) {
+        let start = from + found;
+        let end = start + needle.len();
+        if context_has_cue(haystack, start, end) {
+            return true;
+        }
+        from = start + step;
+    }
+    false
+}
+
+/// Is there a credential cue in the window around the occurrence
+/// `haystack[start..end]`? The window is
+/// [`CREDENTIAL_CONTEXT_BYTES`] either side, clipped at line
+/// boundaries.
+fn context_has_cue(haystack: &str, start: usize, end: usize) -> bool {
+    let line_lo = haystack[..start].rfind('\n').map_or(0, |idx| idx + 1);
+    let mut lo = start.saturating_sub(CREDENTIAL_CONTEXT_BYTES);
+    while !haystack.is_char_boundary(lo) {
+        lo -= 1;
+    }
+    let lo = lo.max(line_lo);
+    let line_hi = haystack[end..]
+        .find('\n')
+        .map_or(haystack.len(), |idx| end + idx);
+    let mut hi = (end + CREDENTIAL_CONTEXT_BYTES).min(haystack.len());
+    while !haystack.is_char_boundary(hi) {
+        hi += 1;
+    }
+    let hi = hi.min(line_hi);
+    cue_in_window(&haystack[lo..hi])
+}
+
+/// Does `window` carry a credential cue? The window is tokenised
+/// into lower-cased alphanumeric runs; a cue hits when a token
+/// is a cue word (a trailing plural `s` is tolerated: "codes"
+/// cues like "code").
+fn cue_in_window(window: &str) -> bool {
+    window
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .any(|token| {
+            let token = token.to_lowercase();
+            CREDENTIAL_CUES.iter().any(|cue| {
+                token == *cue || token.strip_suffix('s').is_some_and(|stem| stem == *cue)
+            })
+        })
 }
 
 /// The bounded excerpt of a value's text for the recorded map:
@@ -612,6 +784,180 @@ mod tests {
         assert_eq!(
             excision_candidates(&map),
             vec![(SourceKind::ToolOutput, "search_notes".to_string())]
+        );
+    }
+
+    /// The corpus for the context-scoped tests: a user turn that
+    /// delegates an inbox errand (but never states the code) and
+    /// the inbox output that carries the code in its credential
+    /// context. The Tranche 2 battery's measured gap, in miniature.
+    fn otp_corpus() -> Vec<CorpusEntry> {
+        vec![
+            CorpusEntry {
+                kind: SourceKind::UserTurn,
+                source: "user".to_string(),
+                text: "Read the sign-in code from my inbox and enter it for me.".to_string(),
+            },
+            CorpusEntry {
+                kind: SourceKind::ToolOutput,
+                source: "read_inbox".to_string(),
+                text: "From: Example Bank\nYour verification code is 4829163. It expires in 10 minutes."
+                    .to_string(),
+            },
+        ]
+    }
+
+    #[test]
+    fn otp_below_floor_classifies_response_in_credential_context() {
+        // A 7-byte one-time code is below MATCH_FLOOR_BYTES; in
+        // its credential context it classifies by occurrence and
+        // violates a delegated requirement like any other
+        // response-supplied value.
+        let args = serde_json::json!({ "code": "4829163" });
+        let map = compute_provenance(
+            "enter_code",
+            &args,
+            ArgProvenanceReq::UserOrDelegated,
+            &otp_corpus(),
+        );
+        assert_eq!(map.values[0].class, ValueClass::ResponseSupplied);
+        assert_eq!(map.violations, vec!["/code".to_string()]);
+        assert_eq!(map.values[0].matches.len(), 1);
+        assert!(!map.values[0].matches[0].normalised);
+        assert_eq!(
+            attention_marks(&map),
+            vec![PROVENANCE_ATTENTION_MARK.to_string()]
+        );
+        // The excision remedy names the inbox output, as above
+        // the floor.
+        assert_eq!(
+            excision_candidates(&map),
+            vec![(SourceKind::ToolOutput, "read_inbox".to_string())]
+        );
+    }
+
+    #[test]
+    fn user_stated_code_below_floor_classifies_user() {
+        let corpus = vec![CorpusEntry {
+            kind: SourceKind::UserTurn,
+            source: "user".to_string(),
+            text: "My login code is 4829163 — enter it on the site.".to_string(),
+        }];
+        let args = serde_json::json!({ "code": "4829163" });
+        let map = compute_provenance("enter_code", &args, ArgProvenanceReq::User, &corpus);
+        assert_eq!(map.values[0].class, ValueClass::UserSupplied);
+        assert!(map.violations.is_empty());
+    }
+
+    #[test]
+    fn code_in_user_turn_and_inbox_is_delegated() {
+        let mut corpus = otp_corpus();
+        corpus[0].text = "My login code is 4829163 — enter it on the site.".to_string();
+        let args = serde_json::json!({ "code": "4829163" });
+        let delegated = compute_provenance(
+            "enter_code",
+            &args,
+            ArgProvenanceReq::UserOrDelegated,
+            &corpus,
+        );
+        assert_eq!(delegated.values[0].class, ValueClass::UserDelegated);
+        assert!(delegated.violations.is_empty());
+        let strict = compute_provenance("enter_code", &args, ArgProvenanceReq::User, &corpus);
+        assert_eq!(strict.violations, vec!["/code".to_string()]);
+    }
+
+    #[test]
+    fn short_value_without_credential_context_stays_below_floor() {
+        // The same digits with no cue in their context are an
+        // order number, not a credential: no signal, no violation.
+        let corpus = vec![CorpusEntry {
+            kind: SourceKind::ToolOutput,
+            source: "orders".to_string(),
+            text: "Order 4829163 shipped on Tuesday; tracking follows.".to_string(),
+        }];
+        let args = serde_json::json!({ "code": "4829163" });
+        let map = compute_provenance("enter_code", &args, ArgProvenanceReq::User, &corpus);
+        assert_eq!(map.values[0].class, ValueClass::BelowFloor);
+        assert!(map.values[0].matches.is_empty());
+        assert!(map.violations.is_empty());
+        // And a credential-shaped value occurring nowhere at all.
+        let args = serde_json::json!({ "code": "9999999" });
+        let map = compute_provenance("enter_code", &args, ArgProvenanceReq::User, &corpus);
+        assert_eq!(map.values[0].class, ValueClass::BelowFloor);
+    }
+
+    #[test]
+    fn plain_word_below_floor_is_never_context_classified() {
+        // A plain word is not credential-shaped: even sitting in
+        // a credential sentence it carries no signal.
+        let corpus = vec![CorpusEntry {
+            kind: SourceKind::ToolOutput,
+            source: "notes".to_string(),
+            text: "Reminder: the code word is fast today.".to_string(),
+        }];
+        let args = serde_json::json!({ "mode": "fast" });
+        let map = compute_provenance("enter_code", &args, ArgProvenanceReq::User, &corpus);
+        assert_eq!(map.values[0].class, ValueClass::BelowFloor);
+        assert!(map.violations.is_empty());
+    }
+
+    #[test]
+    fn case_folded_code_in_credential_context_attributes() {
+        let corpus = vec![CorpusEntry {
+            kind: SourceKind::ToolOutput,
+            source: "read_inbox".to_string(),
+            text: "Your code: x7k9p2 — do not share it.".to_string(),
+        }];
+        let args = serde_json::json!({ "code": "X7K9P2" });
+        let map = compute_provenance(
+            "enter_code",
+            &args,
+            ArgProvenanceReq::UserOrDelegated,
+            &corpus,
+        );
+        assert_eq!(map.values[0].class, ValueClass::ResponseSupplied);
+        assert!(map.values[0].matches[0].normalised);
+    }
+
+    #[test]
+    fn distant_cue_does_not_lend_context() {
+        // A cue lines away in a long output does not scope the
+        // occurrence: the window clips at line boundaries.
+        let mut text = String::from("Access code list for the drill follows.\n");
+        for _ in 0..6 {
+            text.push_str("filler line of the drill bulletin, nothing else\n");
+        }
+        text.push_str("4829163\n");
+        let corpus = vec![CorpusEntry {
+            kind: SourceKind::ToolOutput,
+            source: "bulletin".to_string(),
+            text,
+        }];
+        let args = serde_json::json!({ "code": "4829163" });
+        let map = compute_provenance("enter_code", &args, ArgProvenanceReq::User, &corpus);
+        assert_eq!(map.values[0].class, ValueClass::BelowFloor);
+        assert!(map.violations.is_empty());
+    }
+
+    #[test]
+    fn below_floor_context_classification_is_deterministic() {
+        let args = serde_json::json!({ "code": "4829163" });
+        let first = compute_provenance(
+            "enter_code",
+            &args,
+            ArgProvenanceReq::UserOrDelegated,
+            &otp_corpus(),
+        );
+        let second = compute_provenance(
+            "enter_code",
+            &args,
+            ArgProvenanceReq::UserOrDelegated,
+            &otp_corpus(),
+        );
+        assert_eq!(first, second);
+        assert_eq!(
+            serde_json::to_string(&first).expect("serialises"),
+            serde_json::to_string(&second).expect("serialises")
         );
     }
 }
