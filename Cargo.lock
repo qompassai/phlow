@@ -2124,6 +2124,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "phlow-srguard-battery"
+version = "0.1.0"
+dependencies = [
+ "phlow-agent",
+ "phlow-mcp",
+ "phlow-phlowgard",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "phlow-system1"
 version = "0.1.0"
 dependencies = [

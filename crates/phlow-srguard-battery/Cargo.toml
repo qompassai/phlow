@@ -1,0 +1,16 @@
+[package]
+name = "phlow-srguard-battery"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "SRGuard Tranche 2 gauntlet battery: arms (a) decide() alone, (b) decide() + provenance (Pieces B/C), (c) decide() + prompted base-model auditor (Piece A witness shape), over the study's four cases"
+
+[dependencies]
+phlow-phlowgard = { version = "0.1.0", path = "../phlow-phlowgard" }
+phlow-mcp = { version = "0.1.3", path = "../phlow-mcp" }
+phlow-agent = { version = "0.1.0", path = "../phlow-agent" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+serde_json = "1"
