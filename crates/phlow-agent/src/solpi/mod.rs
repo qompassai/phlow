@@ -11,6 +11,14 @@
 //! - [`context_compact`]: online context compaction — completed steps
 //!   become compaction candidates under explicit economic and
 //!   window-pressure checks with named thresholds.
+//! - [`context_compress`]: reversible message-range compression —
+//!   ranges collapse into summaries with originals archived per
+//!   session for decompress / recompress. Opt-in, disabled by
+//!   default (P3 programme item, 2026-12-08).
+//! - [`context_prune`]: transcript pruning — tool-output deduplication
+//!   and stale-error purge under a protection model, run as a
+//!   companion pass ahead of compaction (prune first, then compact).
+//!   Opt-in, disabled by default (P2 landing, 2026-12-08).
 //! - [`context_api`]: the model-facing context API (Manuscript
 //!   Phase 1) — the stateful half built on `context_compact`'s
 //!   decisions: a pinned task and tally, archive-backed collapse and
@@ -41,6 +49,8 @@
 
 pub mod context_api;
 pub mod context_compact;
+pub mod context_compress;
+pub mod context_prune;
 pub mod reducer;
 
 pub use context_api::{
@@ -50,6 +60,14 @@ pub use context_api::{
 };
 pub use context_compact::{
     CompactStep, CompactionPlan, CompactionPolicy, PolicyError, evaluate_compaction,
+};
+pub use context_compress::{
+    CompressibleMessage, CompressError, CompressMode, CompressPermission, CompressPolicy,
+    CompressReceipt, CompressStats, CompressionStore, PressureLimit, Summariser,
+};
+pub use context_prune::{
+    ComposedPlan, ItemKind, PruneConfig, PrunePlan, TranscriptItem, apply_prune,
+    evaluate_prune_then_compact, glob_match, plan_prune,
 };
 pub use reducer::{
     CompactReceipt, EvidenceReducer, ReducerError, ReductionOutcome, ReductionProposal,
@@ -66,6 +84,13 @@ pub enum SolpiFeature {
     /// archive-backed collapse and retrieval. Baseline: enabled in
     /// the default configuration (Manuscript adoption, 2026-11-27).
     ContextApi,
+    /// Transcript pruning (dedup + stale-error purge) as a companion
+    /// pass ahead of online compaction. Opt-in: disabled in both the
+    /// disabled and the baseline configuration (P2 landing, 2026-12-08).
+    ContextPrune,
+    /// Reversible message-range compression over the live transcript
+    /// (P3 programme item, 2026-12-08). Opt-in: disabled by default.
+    RangeCompression,
 }
 
 /// Configuration for the agent-layer mechanisms.
@@ -79,6 +104,8 @@ pub struct SolpiAgentConfig {
     evidence_reducer: bool,
     online_compact: bool,
     context_api: bool,
+    context_prune: bool,
+    range_compression: bool,
 }
 
 impl SolpiAgentConfig {
@@ -88,6 +115,8 @@ impl SolpiAgentConfig {
             evidence_reducer: false,
             online_compact: false,
             context_api: false,
+            context_prune: false,
+            range_compression: false,
         }
     }
 
@@ -99,6 +128,8 @@ impl SolpiAgentConfig {
             evidence_reducer: false,
             online_compact: false,
             context_api: true,
+            context_prune: false,
+            range_compression: false,
         }
     }
 
@@ -110,6 +141,8 @@ impl SolpiAgentConfig {
             SolpiFeature::EvidenceReducer => self.evidence_reducer = true,
             SolpiFeature::OnlineCompact => self.online_compact = true,
             SolpiFeature::ContextApi => self.context_api = true,
+            SolpiFeature::ContextPrune => self.context_prune = true,
+            SolpiFeature::RangeCompression => self.range_compression = true,
         }
         self
     }
@@ -121,6 +154,8 @@ impl SolpiAgentConfig {
             SolpiFeature::EvidenceReducer => self.evidence_reducer = false,
             SolpiFeature::OnlineCompact => self.online_compact = false,
             SolpiFeature::ContextApi => self.context_api = false,
+            SolpiFeature::ContextPrune => self.context_prune = false,
+            SolpiFeature::RangeCompression => self.range_compression = false,
         }
         self
     }
@@ -133,6 +168,8 @@ impl SolpiAgentConfig {
             SolpiFeature::EvidenceReducer => self.evidence_reducer,
             SolpiFeature::OnlineCompact => self.online_compact,
             SolpiFeature::ContextApi => self.context_api,
+            SolpiFeature::ContextPrune => self.context_prune,
+            SolpiFeature::RangeCompression => self.range_compression,
         }
     }
 }
