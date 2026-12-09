@@ -540,6 +540,12 @@ enum ServedModels {
 }
 
 /// The safe agent runtime. See the module docs for the safety contract.
+/// The caller identity of this runtime's provenance-gate
+/// session. One runtime is one session: the gate keys it by this
+/// caller with no task, so every `run` of the instance continues
+/// the same trajectory and corpus.
+const PROVENANCE_GATE_CALLER: &str = "phlow-runtime";
+
 pub struct Runtime<L: LlmTransport, E: EditorTransport> {
     config: FlowConfig,
     workspace: Workspace,
@@ -563,6 +569,10 @@ pub struct Runtime<L: LlmTransport, E: EditorTransport> {
     /// server) installed one. Consulted only when the operator config
     /// enables `[attention]`; see [`crate::attention`].
     attention_gate: Option<crate::attention::AttentionGate>,
+    /// The SRGuard provenance gate, when the embedding installed
+    /// one via [`Runtime::set_provenance_gate`]. Consulted at
+    /// every tool dispatch; see that setter.
+    provenance_gate: Option<phlow_mcp::TrajectoryGate>,
     /// The most recent intake approval and admission, held for resume
     /// revalidation. Set by `intake_task`; see [`crate::intake`].
     intake_approval: Option<crate::intake::Approval>,
@@ -674,6 +684,7 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
             check_pins,
             served_models: ServedModels::Unprobed,
             attention_gate: None,
+            provenance_gate: None,
             intake_approval: None,
             intake_admission: None,
             run_model_override: None,
@@ -827,6 +838,35 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
         self.attention_gate = Some(gate);
     }
 
+    /// Install the SRGuard provenance gate (Tranche 1's
+    /// composition — `decide()` + the per-argument provenance
+    /// step — wired into this loop by the forward programme).
+    /// Every tool call the runtime dispatches is proposed to the
+    /// gate's session trajectory before dispatch, and a
+    /// successful dispatch is recorded with its output declared
+    /// in the session corpus; each [`Runtime::run`] notes its
+    /// task as the session's user turn first, so values the user
+    /// actually supplied classify as user-supplied.
+    ///
+    /// The gate's policy must declare a contract for every tool
+    /// the runtime can call: `decide()` refuses undeclared tools
+    /// (fail closed), so an incomplete policy blocks the
+    /// undeclared remainder of the runtime's toolset. No gate is
+    /// installed by default, and a runtime without one behaves
+    /// exactly as it did before this wiring.
+    pub fn set_provenance_gate(&mut self, gate: phlow_mcp::TrajectoryGate) {
+        self.provenance_gate = Some(gate);
+    }
+
+    /// The provenance gate's session events for this runtime (the
+    /// audit surface, provenance records included), when a gate
+    /// is installed and its session exists.
+    pub fn provenance_session_events(&self) -> Option<&[phlow_phlowgard::Event]> {
+        self.provenance_gate
+            .as_ref()
+            .and_then(|gate| gate.session_events(PROVENANCE_GATE_CALLER, None))
+    }
+
     /// The installed gate's shared board, if any. The MCP server adopts
     /// it (`McpServer::set_attention_board`) so the `flow_attention_*`
     /// tools and the dispatch gate coordinate over one board.
@@ -963,9 +1003,60 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
         if let Err(error) = phlow_mcp::validate_arguments(args, &parameters) {
             return tool_error(error.to_string());
         }
+        // The provenance gate, when the embedding installed one:
+        // the call is proposed to the session trajectory before
+        // dispatch, and a successful dispatch is recorded with
+        // its output. A refusal surfaces exactly like any other
+        // tool error, and the call does not execute.
+        let gate_digest = match self.gate_propose(name, args) {
+            Ok(digest) => digest,
+            Err(error) => return tool_error(error),
+        };
         match self.dispatch_tool(name, args) {
-            Ok(value) => value,
+            Ok(value) => {
+                if let Some(digest) = gate_digest {
+                    self.gate_record(name, &digest, &value);
+                }
+                value
+            }
             Err(error) => tool_error(error.to_string()),
+        }
+    }
+
+    /// Propose one call to the installed provenance gate, if any.
+    /// Returns the allowed decision's digest (for the
+    /// post-dispatch record), or the refusal the caller surfaces:
+    /// a `decide()` block rendered in plain words, a provenance
+    /// hold, or a gate recording failure — the gate layer fails
+    /// closed. With no gate installed this is `Ok(None)` and the
+    /// call is exactly as gated as it was before this wiring
+    /// existed.
+    fn gate_propose(&mut self, name: &str, args: &Value) -> Result<Option<String>, String> {
+        let Some(gate) = &mut self.provenance_gate else {
+            return Ok(None);
+        };
+        match gate.propose(PROVENANCE_GATE_CALLER, None, name, args)? {
+            decision if decision.is_allow() => Ok(Some(decision.digest().to_string())),
+            phlow_phlowgard::Decision::Block(info) => {
+                Err(phlow_mcp::trajectory::block_message(&info))
+            }
+            _ => Err("phlowgard: gate returned a non-allow, non-block decision".to_owned()),
+        }
+    }
+
+    /// Record a successful dispatch in the gate session, with
+    /// its output declared in the session corpus as this tool's
+    /// output — the declaration later calls' provenance maps are
+    /// computed against. A recording failure cannot un-execute
+    /// the call, and the gate's own contract for oversized
+    /// results already treats the note as best-effort bookkeeping
+    /// (values sourced from an unrecorded result classify
+    /// unattributed — the conservative direction), so a failure
+    /// here is not surfaced as a tool error.
+    fn gate_record(&mut self, name: &str, digest: &str, output: &Value) {
+        if let Some(gate) = &mut self.provenance_gate {
+            let _ =
+                gate.record_result_with_output(PROVENANCE_GATE_CALLER, None, name, digest, output);
         }
     }
 
@@ -2552,6 +2643,17 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
             Ok(guard) => guard,
             Err(_) => return error_report("Runtime busy: single writer"),
         };
+        // The provenance gate's user-turn producer: the task is
+        // the session's genuine user turn, noted before any role
+        // runs. A refused declaration (corpus bounds) fails the
+        // run closed, like the gate layer itself.
+        let noted = self
+            .provenance_gate
+            .as_mut()
+            .map(|gate| gate.note_user_turn(PROVENANCE_GATE_CALLER, None, task));
+        if let Some(Err(error)) = noted {
+            return error_report(error);
+        }
         let mut report = new_report(task);
         self.drain_cues_into(&mut report);
         let run_started = Instant::now();
