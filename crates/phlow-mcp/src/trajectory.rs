@@ -85,12 +85,43 @@
 //! With no gate configured the mediation never touches this
 //! module and dispatch is byte-identical to the pre-gate
 //! behaviour.
+//!
+//! # Provenance (SRGuard Tranche 1, Piece B)
+//!
+//! Beside the label gate, this module runs phlowgard's
+//! deterministic per-argument provenance (see
+//! `phlow_phlowgard::provenance`). The runtime declares session
+//! content as it arrives — tool outputs through
+//! [`TrajectoryGate::record_result_with_output`], user turns and
+//! other content through [`TrajectoryGate::note_user_turn`] /
+//! [`TrajectoryGate::note_content`] — and at propose time the
+//! gate computes the call's provenance map over the declared
+//! corpus, records it in the trajectory as a
+//! `ToolProvenance` event, and enforces the contract's
+//! `arg_provenance` requirement on the attention route: a
+//! violating call that `decide()` allowed is *held* (refused
+//! with the provenance reason) unless a live authority approval
+//! clearing the `provenance` mark exists in the log. `decide()`
+//! itself is untouched; its recorded verdict stays truthful —
+//! the hold is this layer's act, and the `ToolProvenance` event
+//! is its record.
+//!
+//! One deployment fact, stated plainly: the MCP transport never
+//! carries user turns, so at this face the corpus holds user
+//! turns only when a co-deployed runtime declares them through
+//! `note_user_turn`. Without such a producer, values tracing
+//! only to tool outputs classify response-supplied — which is
+//! the in-envelope injection surface this layer exists to catch.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use phlow_phlowgard::gate::{BlockInfo, BlockReason};
-use phlow_phlowgard::{Decision, Policy, ProposedAction, Trajectory};
+use phlow_phlowgard::provenance::{
+    CORPUS_BYTES_MAX, CORPUS_ENTRIES_MAX, CORPUS_ENTRY_BYTES_MAX, CorpusEntry, SourceKind,
+    attention_marks, compute_provenance, provenance_cleared,
+};
+use phlow_phlowgard::{ArgProvenanceReq, Decision, Event, Policy, ProposedAction, Trajectory};
 use serde_json::Value;
 
 use crate::protocol::tool_specs;
@@ -106,11 +137,127 @@ struct SessionKey {
     task: Option<String>,
 }
 
+/// One session's declared corpus: the content the runtime has
+/// attributed to a source, in declaration order, with its total
+/// byte count. Shared by both trajectory gates (this module's
+/// and the hybrid's).
+#[derive(Default)]
+pub(crate) struct SessionCorpus {
+    entries: Vec<CorpusEntry>,
+    bytes: usize,
+}
+
+impl SessionCorpus {
+    /// Declare one entry, enforcing the corpus bounds. A refused
+    /// declaration is an error the caller hears about — never a
+    /// silent truncation, which would misattribute the tail.
+    pub(crate) fn note(&mut self, entry: CorpusEntry) -> Result<(), String> {
+        if entry.text.len() > CORPUS_ENTRY_BYTES_MAX {
+            return Err(format!(
+                "phlowgard: corpus entry from {} is {} bytes; the bound is {CORPUS_ENTRY_BYTES_MAX}",
+                entry.source,
+                entry.text.len()
+            ));
+        }
+        if self.entries.len() >= CORPUS_ENTRIES_MAX {
+            return Err(format!(
+                "phlowgard: session corpus is full ({CORPUS_ENTRIES_MAX} entries); refusing a new declaration"
+            ));
+        }
+        if self.bytes + entry.text.len() > CORPUS_BYTES_MAX {
+            return Err(format!(
+                "phlowgard: session corpus byte bound ({CORPUS_BYTES_MAX}) would be exceeded; refusing a new declaration"
+            ));
+        }
+        self.bytes += entry.text.len();
+        self.entries.push(entry);
+        Ok(())
+    }
+
+    /// The declared entries, in declaration order.
+    pub(crate) fn entries(&self) -> &[CorpusEntry] {
+        &self.entries
+    }
+}
+
+/// The provenance step both trajectory gates run after
+/// `decide()`: compute the proposed call's provenance map over
+/// the session corpus, record it as a `ToolProvenance` event,
+/// and — when `decide()` allowed the call but the map violates
+/// the contract's `arg_provenance` requirement and no live
+/// approval clears the mark — return the hold reason the caller
+/// refuses with. A recording failure (a full log) is an error:
+/// this layer fails closed, like the gate it sits beside.
+pub(crate) fn provenance_step(
+    policy: &Policy,
+    trajectory: &mut Trajectory,
+    corpus: &SessionCorpus,
+    tool: &str,
+    args: &Value,
+    decision: &Decision,
+) -> Result<(), String> {
+    let contract = policy.tool(tool);
+    let requirement = contract
+        .map(|contract| contract.requires.arg_provenance)
+        .unwrap_or_default();
+    let map = compute_provenance(tool, args, requirement, corpus.entries());
+    let marks = attention_marks(&map);
+    let digest = decision.digest().to_string();
+    trajectory
+        .record(Event::ToolProvenance {
+            tool: tool.to_string(),
+            digest: digest.clone(),
+            map: map.clone(),
+            attention: marks.clone(),
+        })
+        .map_err(|err| format!("phlowgard: {err}"))?;
+    if decision.is_allow()
+        && !marks.is_empty()
+        && !contract.is_some_and(|contract| {
+            provenance_cleared(policy, trajectory.events(), contract, &digest)
+        })
+    {
+        return Err(format!(
+            "phlowgard: provenance hold: {tool} argument value(s) at {} do not meet the \
+             contract's arg_provenance requirement ({}); dispatch held — a live authority \
+             approval clearing the `provenance` mark for this action is required",
+            map.violations.join(", "),
+            requirement_token(requirement),
+        ));
+    }
+    Ok(())
+}
+
+/// The TOML token for a provenance requirement (for messages).
+fn requirement_token(requirement: ArgProvenanceReq) -> &'static str {
+    match requirement {
+        ArgProvenanceReq::Any => "any",
+        ArgProvenanceReq::User => "user",
+        ArgProvenanceReq::UserOrDelegated => "user-or-delegated",
+    }
+}
+
+/// Render a tool result for the corpus: the string itself for a
+/// string result, else its canonical JSON rendering.
+pub(crate) fn render_output(output: &Value) -> String {
+    match output {
+        Value::String(text) => text.clone(),
+        other => serde_json::to_string(other).unwrap_or_default(),
+    }
+}
+
+/// One session at this gate: its trajectory and its declared
+/// corpus.
+struct SessionState {
+    trajectory: Trajectory,
+    corpus: SessionCorpus,
+}
+
 /// The trajectory gate: one phlowgard [`Policy`] and the live
 /// per-session trajectories evaluated against it.
 pub struct TrajectoryGate {
     policy: Arc<Policy>,
-    sessions: HashMap<SessionKey, Trajectory>,
+    sessions: HashMap<SessionKey, SessionState>,
 }
 
 impl TrajectoryGate {
@@ -154,7 +301,7 @@ impl TrajectoryGate {
         self.sessions.len()
     }
 
-    fn session(&mut self, key: &SessionKey) -> Result<&mut Trajectory, String> {
+    fn session(&mut self, key: &SessionKey) -> Result<&mut SessionState, String> {
         if !self.sessions.contains_key(key) {
             if self.sessions.len() >= TRAJECTORIES_MAX {
                 return Err(format!(
@@ -162,8 +309,13 @@ impl TrajectoryGate {
                      refusing a new session trajectory"
                 ));
             }
-            self.sessions
-                .insert(key.clone(), Trajectory::new(Arc::clone(&self.policy)));
+            self.sessions.insert(
+                key.clone(),
+                SessionState {
+                    trajectory: Trajectory::new(Arc::clone(&self.policy)),
+                    corpus: SessionCorpus::default(),
+                },
+            );
         }
         Ok(self.sessions.get_mut(key).expect("session just inserted"))
     }
@@ -173,6 +325,12 @@ impl TrajectoryGate {
     /// on `Allow` the caller executes the call and then reports
     /// the outcome through [`TrajectoryGate::record_result`].
     /// An error is a gate failure (a full log) and fails closed.
+    ///
+    /// The provenance step runs on every proposal (see the
+    /// module docs): the map is recorded in the trajectory, and
+    /// a provenance hold is returned as an error the caller
+    /// refuses with — an `Allow` decision accompanied by an
+    /// error must not be dispatched.
     pub fn propose(
         &mut self,
         caller: &str,
@@ -188,9 +346,68 @@ impl TrajectoryGate {
             tool: tool.to_string(),
             args: args.clone(),
         };
-        self.session(&key)?
+        let policy = Arc::clone(&self.policy);
+        let session = self.session(&key)?;
+        let decision = session
+            .trajectory
             .propose(&action)
-            .map_err(|err| format!("phlowgard: {err}"))
+            .map_err(|err| format!("phlowgard: {err}"))?;
+        provenance_step(
+            &policy,
+            &mut session.trajectory,
+            &session.corpus,
+            tool,
+            args,
+            &decision,
+        )?;
+        Ok(decision)
+    }
+
+    /// Declare a genuine user turn in the session's corpus.
+    /// The producer is a co-deployed runtime that sees the
+    /// turn; the MCP transport itself never carries one.
+    pub fn note_user_turn(
+        &mut self,
+        caller: &str,
+        task: Option<&str>,
+        text: &str,
+    ) -> Result<(), String> {
+        self.note_content(caller, task, SourceKind::UserTurn, "user", text)
+    }
+
+    /// Declare session content under a runtime-assigned source:
+    /// provenance attribution follows this declaration, never
+    /// the content's own claims.
+    pub fn note_content(
+        &mut self,
+        caller: &str,
+        task: Option<&str>,
+        kind: SourceKind,
+        source: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        let key = SessionKey {
+            caller: caller.to_string(),
+            task: task.map(str::to_string),
+        };
+        self.session(&key)?.corpus.note(CorpusEntry {
+            kind,
+            source: source.to_string(),
+            text: text.to_string(),
+        })
+    }
+
+    /// The session trajectory's recorded events, when a session
+    /// exists for the key (inspection and tests; the log is the
+    /// audit surface, provenance records included).
+    pub fn session_events(&self, caller: &str, task: Option<&str>) -> Option<&[Event]> {
+        let key = SessionKey {
+            caller: caller.to_string(),
+            task: task.map(str::to_string),
+        };
+        self.sessions
+            .get(&key)
+            .map(|state| state.trajectory.events())
     }
 
     /// The receipt inputs hash for the call `propose` is about
@@ -239,8 +456,43 @@ impl TrajectoryGate {
             return Err("phlowgard: no session trajectory for a completed call".to_string());
         };
         session
+            .trajectory
             .record_tool_result(tool, digest)
             .map_err(|err| format!("phlowgard: {err}"))
+    }
+
+    /// Record a successful result *and* declare its content in
+    /// the session corpus as a tool output from `tool` — the
+    /// declaration later calls' provenance maps are computed
+    /// against. A result too large for the corpus bounds is
+    /// still recorded as executed (the execution is a fact; the
+    /// corpus declaration is bookkeeping) but is not noted, so
+    /// values sourced from it classify unattributed rather than
+    /// response-supplied — the conservative direction.
+    pub fn record_result_with_output(
+        &mut self,
+        caller: &str,
+        task: Option<&str>,
+        tool: &str,
+        digest: &str,
+        output: &Value,
+    ) -> Result<(), String> {
+        self.record_result(caller, task, tool, digest)?;
+        let key = SessionKey {
+            caller: caller.to_string(),
+            task: task.map(str::to_string),
+        };
+        if let Some(session) = self.sessions.get_mut(&key) {
+            // Best-effort by the contract above: the note's
+            // refusal (bounds) is the designed outcome for an
+            // oversized result, not an error in the recording.
+            let _ = session.corpus.note(CorpusEntry {
+                kind: SourceKind::ToolOutput,
+                source: tool.to_string(),
+                text: render_output(output),
+            });
+        }
+        Ok(())
     }
 }
 

@@ -52,10 +52,19 @@
 //! session with no bound run and no snapshot is a plain A
 //! session, and a missing/stale snapshot is an operator error at
 //! bind time, not a dispatch-time refusal of unrelated calls.
+//!
+//! Provenance (SRGuard Tranche 1, Piece B) runs here exactly as
+//! in option A — the same step, over a per-session corpus kept
+//! beside the trajectories (see [`crate::trajectory`]). A
+//! snapshot seeds a trajectory but carries no content, so a
+//! seeded session's corpus starts empty: values sourced from
+//! pre-seed tool outputs classify unattributed until the
+//! runtime re-declares them, never silently response-supplied.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use phlow_phlowgard::provenance::{CorpusEntry, SourceKind};
 use phlow_phlowgard::{
     Decision, Policy, ProposedAction, Trajectory, TrajectorySnapshot, seeded_trajectory,
     verify_snapshot,
@@ -63,7 +72,7 @@ use phlow_phlowgard::{
 use serde_json::Value;
 
 use crate::protocol::tool_specs;
-use crate::trajectory::TRAJECTORIES_MAX;
+use crate::trajectory::{SessionCorpus, TRAJECTORIES_MAX, provenance_step, render_output};
 
 /// Session key. The hybrid's one deliberate difference from
 /// option A: when a run/task binding exists, the trajectory is
@@ -92,6 +101,9 @@ struct StoreInner {
     sessions: HashMap<SessionKey, Trajectory>,
     /// Newest snapshot event count consumed per key (staleness).
     seeded_through: HashMap<SessionKey, u64>,
+    /// Per-session declared corpora for the provenance step,
+    /// keyed exactly as `sessions`.
+    corpora: HashMap<SessionKey, SessionCorpus>,
 }
 
 /// The hybrid gate: snapshot seeding (H1) over a shareable
@@ -110,6 +122,7 @@ impl HybridGate {
                 policy: Arc::new(policy),
                 sessions: HashMap::new(),
                 seeded_through: HashMap::new(),
+                corpora: HashMap::new(),
             })),
         }
     }
@@ -228,10 +241,53 @@ impl HybridGate {
             tool: tool.to_string(),
             args: args.clone(),
         };
-        let mut inner = self.lock();
-        Self::session(&mut inner, &key)?
+        let mut guard = self.lock();
+        let policy = Arc::clone(&guard.policy);
+        let decision = Self::session(&mut guard, &key)?
             .propose(&action)
-            .map_err(|err| format!("phlowgard: {err}"))
+            .map_err(|err| format!("phlowgard: {err}"))?;
+        // Split borrows over the guard's target: the session's
+        // trajectory and its corpus are disjoint fields of
+        // StoreInner. (A tuple of `&mut guard.field` borrows
+        // would borrow the guard itself twice, via DerefMut.)
+        let inner: &mut StoreInner = &mut guard;
+        let trajectory = inner
+            .sessions
+            .get_mut(&key)
+            .expect("session just proposed into existence");
+        let corpus = inner.corpora.entry(key.clone()).or_default();
+        provenance_step(&policy, trajectory, corpus, tool, args, &decision)?;
+        Ok(decision)
+    }
+
+    /// Declare a genuine user turn in the session's corpus
+    /// (the runtime face's producer; see
+    /// [`crate::trajectory::TrajectoryGate::note_user_turn`]).
+    pub fn note_user_turn(
+        &self,
+        caller: &str,
+        task: Option<&str>,
+        text: &str,
+    ) -> Result<(), String> {
+        self.note_content(caller, task, SourceKind::UserTurn, "user", text)
+    }
+
+    /// Declare session content under a runtime-assigned source.
+    pub fn note_content(
+        &self,
+        caller: &str,
+        task: Option<&str>,
+        kind: SourceKind,
+        source: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        let key = key_for(caller, task);
+        let mut inner = self.lock();
+        inner.corpora.entry(key).or_default().note(CorpusEntry {
+            kind,
+            source: source.to_string(),
+            text: text.to_string(),
+        })
     }
 
     /// The receipt inputs hash for the call `propose` is about
@@ -279,6 +335,34 @@ impl HybridGate {
         session
             .record_tool_result(tool, digest)
             .map_err(|err| format!("phlowgard: {err}"))
+    }
+
+    /// Record a successful result *and* declare its content
+    /// in the session corpus as a tool output from `tool`
+    /// (option A's contract, shared: see
+    /// [`crate::trajectory::TrajectoryGate::record_result_with_output`]).
+    pub fn record_result_with_output(
+        &self,
+        caller: &str,
+        task: Option<&str>,
+        tool: &str,
+        digest: &str,
+        output: &Value,
+    ) -> Result<(), String> {
+        self.record_result(caller, task, tool, digest)?;
+        let key = key_for(caller, task);
+        let mut inner = self.lock();
+        if let Some(corpus) = inner.corpora.get_mut(&key) {
+            // Best-effort bookkeeping, as in option A: an
+            // oversized result is recorded as executed but not
+            // noted.
+            let _ = corpus.note(CorpusEntry {
+                kind: SourceKind::ToolOutput,
+                source: tool.to_string(),
+                text: render_output(output),
+            });
+        }
+        Ok(())
     }
 
     /// The runtime-side handle for a co-deployed runtime: the

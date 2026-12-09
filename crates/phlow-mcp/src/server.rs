@@ -463,22 +463,39 @@ impl<R: McpRuntime> McpServer<R> {
             }
         }
         let outcome = self.execute_tool(name, args_obj, caller);
+        // A successful execution's payload, for the trajectory
+        // gates' provenance corpus (SRGuard Tranche 1): the
+        // result is declared as a tool output of the tool that
+        // produced it, beside the execution record itself.
+        let success_result = match &outcome {
+            CallOutcome::Result {
+                result,
+                is_error: false,
+            } => Some(result),
+            _ => None,
+        };
         if let Some((caller_name, task, digest)) = &allowed
-            && matches!(
-                outcome,
-                CallOutcome::Result {
-                    is_error: false,
-                    ..
-                }
-            )
+            && let Some(result) = success_result
             && let Err(reason) = if hybrid_allowed {
                 match &self.hybrid_gate {
-                    Some(gate) => gate.record_result(caller_name, task.as_deref(), name, digest),
+                    Some(gate) => gate.record_result_with_output(
+                        caller_name,
+                        task.as_deref(),
+                        name,
+                        digest,
+                        result,
+                    ),
                     None => Ok(()),
                 }
             } else {
                 match &mut self.trajectory_gate {
-                    Some(gate) => gate.record_result(caller_name, task.as_deref(), name, digest),
+                    Some(gate) => gate.record_result_with_output(
+                        caller_name,
+                        task.as_deref(),
+                        name,
+                        digest,
+                        result,
+                    ),
                     None => Ok(()),
                 }
             }
