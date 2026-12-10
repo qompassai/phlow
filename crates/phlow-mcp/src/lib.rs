@@ -7,7 +7,9 @@
 //!   [`serve_stdio`] runs the modern era (2026-07-28 only) behind
 //!   the byte-level admission guard in [`guard`]. The SDK types
 //!   every message, so malformed input fails in the guard, never
-//!   inside a handler.
+//!   inside a handler. The Tasks extension (SEP-2663) lives in
+//!   [`tasks`]: advertised to every client, effective only for
+//!   clients that declare it back.
 //! * **Client** — [`McpClient`] spawns a configured MCP server
 //!   over stdio and calls its tools, likewise modern-only, on
 //!   rmcp's client.
@@ -30,6 +32,7 @@ pub mod passport;
 pub mod protocol;
 pub mod schema;
 pub mod server;
+pub mod tasks;
 pub mod trajectory;
 
 pub use client::{
@@ -37,7 +40,7 @@ pub use client::{
 };
 pub use error::{McpError, RuntimeError};
 pub use guard::{GuardAction, classify};
-pub use handler::{PhlowHandler, serve_stdio};
+pub use handler::{PhlowHandler, serve_stdio, serve_stdio_with_task_approval};
 pub use hybrid::HybridGate;
 pub use json_ascii::{DumpsError, dumps};
 pub use passport::{
@@ -53,4 +56,8 @@ pub use protocol::{
 };
 pub use schema::validate_arguments;
 pub use server::{CallOutcome, FakeRuntime, McpRuntime, McpServer};
+pub use tasks::{
+    APPROVAL_INPUT_KEY, HeldCall, TASK_CAPABLE_TOOL, TASK_TTL_MS, TASKS_MAX, TaskStore,
+    UpdateOutcome,
+};
 pub use trajectory::{TRAJECTORIES_MAX, TrajectoryGate};
