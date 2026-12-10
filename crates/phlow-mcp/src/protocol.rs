@@ -227,6 +227,12 @@ pub fn rmcp_tool(spec: &ToolSpec) -> Tool {
         .clone();
     let mut tool = Tool::new(spec.name, spec.description, Arc::new(schema));
     tool.annotations = Some(spec.annotations.clone());
+    if spec.name == "flow_status" {
+        // The MCP Apps board (SEP-1865) renders flow_status's data;
+        // hosts read this link from the tool definition to prefetch
+        // and render it. The tool's results are unchanged.
+        tool.meta = Some(crate::app::tool_ui_meta());
+    }
     tool
 }
 

@@ -52,8 +52,9 @@ use std::time::{Duration, Instant};
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams,
     ContentBlock, CreateTaskResult, DiscoverResult, ErrorCode, ErrorData, GetTaskParams,
-    GetTaskResult, Implementation, ListToolsResult, MetaObject, NotificationMetaObject,
-    PaginatedRequestParams, ProtocolVersion, RequestMetaObject, ServerCapabilities,
+    GetTaskResult, Implementation, ListResourcesResult, ListToolsResult, MetaObject,
+    NotificationMetaObject, PaginatedRequestParams, ProtocolVersion, ReadResourceRequestParams,
+    ReadResourceResult, RequestMetaObject, ResourceContents, ServerCapabilities,
     ServerConfig as RmcpServerConfig, ServerNotification, TaskPayload, TaskStatus,
     TaskStatusNotification, TaskStatusNotificationParams, UpdateTaskParams,
 };
@@ -476,14 +477,22 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
         // lock-free (the cached bool and compiled-in constants
         // only): the SDK re-enters `get_info` per `tasks/*`
         // dispatch, and a locking `get_info` deadlocks polling
-        // against an in-flight run.
+        // against an in-flight run. The MCP Apps board
+        // (SEP-1865, crate::app) rides the same map: its UI
+        // extension is inserted unconditionally and resources
+        // are enabled alongside tools.
         let mut extensions = crate::progress::advertised_extensions();
         if self.receipts_offered {
             extensions.extend(crate::receipt::advertised_extensions());
         }
+        extensions.insert(
+            crate::app::UI_EXTENSION_ID.to_string(),
+            crate::app::extension_settings(),
+        );
         let capabilities = ServerCapabilities::builder()
             .enable_extensions_with(extensions)
             .enable_tools()
+            .enable_resources()
             .enable_tasks()
             .build();
         RmcpServerConfig::new(capabilities)
@@ -900,6 +909,27 @@ mod tests {
         assert_eq!(
             settings["retainedBytes"],
             crate::progress::RETAINED_BYTES as u64
+        );
+    }
+
+    #[test]
+    fn capabilities_advertise_the_apps_extension() {
+        use crate::server::FakeRuntime;
+        let handler =
+            PhlowHandler::new(Arc::new(Mutex::new(McpServer::new(FakeRuntime::default()))));
+        let capabilities = handler.get_info().capabilities;
+        assert!(capabilities.tools.is_some(), "tools capability kept");
+        assert!(
+            capabilities.resources.is_some(),
+            "resources capability added"
+        );
+        let extensions = capabilities.extensions.expect("extensions advertised");
+        let ui = extensions
+            .get(crate::app::UI_EXTENSION_ID)
+            .expect("Apps extension advertised");
+        assert_eq!(
+            ui["mimeTypes"],
+            serde_json::json!([crate::app::APP_MIME_TYPE])
         );
     }
 

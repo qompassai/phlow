@@ -267,6 +267,42 @@ impl<R: McpRuntime> McpServer<R> {
         Arc::clone(&self.board)
     }
 
+    /// The live snapshot the MCP Apps board renders at read time:
+    /// the runtime's status report (the `flow_status` payload,
+    /// which already carries the configured operator-approved
+    /// checks and the last run's report) plus the joint-attention
+    /// board's current foci, in sorted agent order.
+    ///
+    /// The render bound: this never runs a workflow and never
+    /// executes an operator check — `flow_check` stays an explicit
+    /// tool call, exactly as a resource read must not spawn work.
+    pub fn workflow_board(&mut self) -> Value {
+        let status = match self.runtime.status() {
+            Ok(value) => value,
+            Err(reason) => serde_json::json!({"status": "error", "error": reason.to_string()}),
+        };
+        let agents = {
+            let board = self.board.lock().expect("attention board lock");
+            board
+                .agent_ids()
+                .iter()
+                .map(|agent_id| {
+                    serde_json::json!({
+                        "agent_id": agent_id,
+                        "focus": board.get(agent_id).map(|focus| {
+                            serde_json::to_value(focus).expect("focus serialization cannot fail")
+                        }),
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        serde_json::json!({
+            "status": status,
+            "attention": {"agents": agents},
+            "generated_by": "phlow workflow-board (MCP Apps)",
+        })
+    }
+
     /// Access the wrapped runtime (for tests).
     pub fn runtime(&self) -> &R {
         &self.runtime

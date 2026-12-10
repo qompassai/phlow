@@ -27,6 +27,7 @@
 //! bytes survive the migration unchanged. Stdout carries *only*
 //! protocol JSON on the server side.
 
+pub mod app;
 pub mod client;
 pub mod elicit;
 pub mod error;

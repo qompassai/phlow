@@ -239,6 +239,26 @@ pub fn classify(line: &[u8]) -> GuardAction {
     // multi-round-trip retry fields are accepted and ignored,
     // exactly as before (this server never returns
     // `input_required`, so no retry can ever be meaningful).
+    // Shape-validated resources/read (MCP Apps pilot pattern,
+    // SEP-1865): the SDK's typed params would refuse a URI-less
+    // read with its own shape; the fleet contract answers it here
+    // with the baseline -32602, like gunsmith's guard. A
+    // well-shaped read (and resources/list) forwards verbatim —
+    // the handler owns the unknown-URI refusal.
+    if method == "resources/read" {
+        let uri_ok = object
+            .get("params")
+            .and_then(|params| params.get("uri"))
+            .and_then(Value::as_str)
+            .is_some_and(|uri| !uri.is_empty());
+        if !uri_ok {
+            return GuardAction::Respond(error_frame(
+                id,
+                INVALID_PARAMS,
+                "resources/read requires a uri",
+            ));
+        }
+    }
     if method == "tools/call"
         && let Some(params) = object.get("params").and_then(Value::as_object)
         && params.keys().any(|key| {
@@ -589,6 +609,37 @@ mod tests {
         // The modern retry fields are accepted (and ignored).
         let frame = "{\"id\":3,\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"flow_status\",\"arguments\":{},\"inputResponses\":{},\"requestState\":\"s\"}}";
         assert!(matches!(classify_str(frame), GuardAction::Forward(_)));
+    }
+
+    #[test]
+    fn malformed_resources_reads_are_refused_at_the_guard() {
+        for frame in [
+            "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"resources/read\",\"params\":{}}",
+            "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"resources/read\"}",
+            "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"resources/read\",\"params\":{\"uri\":7}}",
+            "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"resources/read\",\"params\":{\"uri\":\"\"}}",
+        ] {
+            match classify_str(frame) {
+                GuardAction::Respond(f) => {
+                    assert_eq!(f["error"]["code"], INVALID_PARAMS, "{frame}");
+                    assert_eq!(
+                        f["error"]["message"], "resources/read requires a uri",
+                        "{frame}"
+                    );
+                }
+                other => panic!("expected respond for {frame}, got {other:?}"),
+            }
+        }
+        // Well-shaped resource frames forward untouched.
+        for frame in [
+            "{\"id\":5,\"jsonrpc\":\"2.0\",\"method\":\"resources/list\",\"params\":{\"_meta\":{}}}",
+            "{\"id\":6,\"jsonrpc\":\"2.0\",\"method\":\"resources/read\",\"params\":{\"uri\":\"ui://phlow/workflow-board\",\"_meta\":{}}}",
+        ] {
+            match classify_str(frame) {
+                GuardAction::Forward(bytes) => assert_eq!(bytes, frame.as_bytes()),
+                other => panic!("expected forward for {frame}, got {other:?}"),
+            }
+        }
     }
 
     #[test]
