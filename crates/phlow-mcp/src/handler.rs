@@ -114,7 +114,28 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
     }
 
     fn get_info(&self) -> RmcpServerConfig {
-        RmcpServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        // The decision-receipt extension is advertised only when
+        // the operator configured a receipt signer: advertisement
+        // is the offer, the client's per-request capabilities are
+        // the negotiation, and an unconfigured server offers
+        // nothing (see crate::receipt). (The SDK's typestate
+        // builder takes extensions before tools.)
+        let receipts_offered = {
+            let server = self
+                .server
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            server.receipt_issuer().is_some()
+        };
+        let capabilities = if receipts_offered {
+            ServerCapabilities::builder()
+                .enable_extensions_with(crate::receipt::advertised_extensions())
+                .enable_tools()
+                .build()
+        } else {
+            ServerCapabilities::builder().enable_tools().build()
+        };
+        RmcpServerConfig::new(capabilities)
             .with_server_info(Implementation::new(SERVER_NAME, SERVER_VERSION))
             .with_instructions(INSTRUCTIONS)
     }
@@ -166,21 +187,36 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
         let caller = caller_name(&context.meta);
         let passport = meta_string(&context.meta, crate::passport::META_PASSPORT);
         let nonce = meta_string(&context.meta, crate::passport::META_PASSPORT_NONCE);
-        let outcome = {
+        let receipts_negotiated = crate::receipt::negotiated(&context.meta);
+        let (outcome, receipt) = {
             let mut server = self
                 .server
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            server.call_tool_with_passport(
+            server.call_tool_receipted(
                 &request.name,
                 &args,
                 caller.as_deref(),
                 passport.as_deref(),
                 nonce.as_deref(),
+                receipts_negotiated,
             )
         };
         match outcome {
-            CallOutcome::Refusal { code, message } => Err(refusal_error(code, message)),
+            CallOutcome::Refusal { code, message } => {
+                let mut error = refusal_error(code, message);
+                // A phlowgard block under a negotiated receipt
+                // extension: the receipt rides the refusal's
+                // `data`, under the extension identifier. An
+                // unnegotiated refusal is byte-identical to the
+                // pre-extension one (no `data` at all).
+                if let Some(receipt) = receipt {
+                    error.data = Some(serde_json::json!({
+                        crate::receipt::EXTENSION_ID: receipt,
+                    }));
+                }
+                Err(error)
+            }
             CallOutcome::Result { result, is_error } => {
                 let text = match dumps(&result) {
                     Ok(text) => text,
@@ -197,7 +233,14 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
                     CallToolResult::success(vec![ContentBlock::text(text)])
                 };
                 call_result.structured_content = Some(result);
-                call_result.meta = Some(server_info_meta());
+                let mut meta = server_info_meta();
+                // A negotiated receipt rides the result `_meta`
+                // under the extension identifier, beside the
+                // serverInfo every modern result carries.
+                if let Some(receipt) = receipt {
+                    meta.insert(crate::receipt::EXTENSION_ID.to_owned(), receipt);
+                }
+                call_result.meta = Some(meta);
                 Ok(CallToolResponse::Complete(call_result))
             }
         }
@@ -312,6 +355,29 @@ mod tests {
         let info = &meta[META_SERVER_INFO];
         assert_eq!(info["name"], "flow");
         assert_eq!(info["version"], SERVER_VERSION);
+    }
+
+    #[test]
+    fn receipt_extension_is_advertised_only_with_a_signer() {
+        use crate::receipt::{EXTENSION_ID, ReceiptIssuer};
+        use crate::server::FakeRuntime;
+
+        let plain = PhlowHandler::new(Arc::new(Mutex::new(McpServer::new(FakeRuntime::default()))));
+        let capabilities = plain.get_info().capabilities;
+        assert!(
+            capabilities.extensions.is_none(),
+            "no signer configured: no extensions advertised"
+        );
+
+        let mut server = McpServer::new(FakeRuntime::default());
+        server.set_receipt_issuer(ReceiptIssuer::from_seeds(&[11u8; 32], &[23u8; 32]));
+        let handler = PhlowHandler::new(Arc::new(Mutex::new(server)));
+        let capabilities = handler.get_info().capabilities;
+        let extensions = capabilities
+            .extensions
+            .expect("signer configured: advertised");
+        let settings = &extensions[EXTENSION_ID];
+        assert_eq!(settings["revision"], crate::receipt::EXTENSION_REVISION);
     }
 
     #[test]

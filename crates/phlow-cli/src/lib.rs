@@ -280,6 +280,19 @@ fn serve(runtime: wiring::ProductionRuntime) -> Result<i32, String> {
             .map_err(|reason| format!("PHLOW_PHLOWGARD_POLICY ({path}): {reason}"))?;
         server.set_trajectory_gate(gate);
     }
+    // Phlowgard decision receipts (the ai.qompass/phlowgard-receipt
+    // extension, Owner ruling 2026-12-09): enabled only when the
+    // operator names a receipt key file in the environment. Unlike
+    // the passport layer — which verifies with a public key — this
+    // layer *signs*, so the key file holds the signer's seeds and
+    // is operator custody. A malformed key file is a startup
+    // error, never a silent disable; with the variable unset the
+    // extension is not advertised and dispatch is unchanged.
+    if let Ok(path) = std::env::var("PHLOW_PHLOWGARD_RECEIPT_KEY_FILE") {
+        let issuer = phlow_mcp::ReceiptIssuer::from_key_file(std::path::Path::new(&path))
+            .map_err(|reason| format!("PHLOW_PHLOWGARD_RECEIPT_KEY_FILE ({path}): {reason}"))?;
+        server.set_receipt_issuer(issuer);
+    }
     match phlow_mcp::serve_stdio(server) {
         Ok(()) => Ok(0),
         Err(error) => Err(error.to_string()),

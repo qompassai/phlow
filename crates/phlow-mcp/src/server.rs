@@ -25,6 +25,7 @@ use crate::error::RuntimeError;
 use crate::hybrid::HybridGate;
 use crate::passport::PassportGate;
 use crate::protocol::{self, INTERNAL_ERROR, INVALID_PARAMS};
+use crate::receipt::ReceiptIssuer;
 use crate::schema::validate_arguments;
 use crate::trajectory::{self, TrajectoryGate};
 use phlow_attention::{Focus, FocusBoard};
@@ -79,6 +80,16 @@ pub enum CallOutcome {
     },
 }
 
+/// Wall-clock seconds since the Unix epoch (0 if the clock is
+/// before it): the timestamp source for passport expiry and
+/// receipt issuance alike.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
+}
+
 impl CallOutcome {
     fn refusal(code: i32, message: impl Into<String>) -> CallOutcome {
         CallOutcome::Refusal {
@@ -122,6 +133,16 @@ pub struct McpServer<R: McpRuntime> {
     /// shared with a co-deployed runtime. `None` (and no
     /// trajectory gate) = pre-gate behaviour, byte-identical.
     hybrid_gate: Option<HybridGate>,
+    /// The decision-receipt signer (the
+    /// `ai.qompass/phlowgard-receipt` extension). `None` = the
+    /// extension is not offered: `server/discover` does not
+    /// advertise it and no receipt is ever issued. When set, a
+    /// client that negotiates the extension receives a signed
+    /// receipt for every phlowgard `decide()` outcome at this
+    /// dispatch; a client that does not negotiate it observes
+    /// byte-identical pre-extension behaviour. The signer only
+    /// ever *attests* — it cannot allow, block, or alter a call.
+    receipt_issuer: Option<ReceiptIssuer>,
 }
 
 impl<R: McpRuntime> McpServer<R> {
@@ -133,6 +154,7 @@ impl<R: McpRuntime> McpServer<R> {
             passport_gate: None,
             trajectory_gate: None,
             hybrid_gate: None,
+            receipt_issuer: None,
         }
     }
 
@@ -159,6 +181,22 @@ impl<R: McpRuntime> McpServer<R> {
     /// Configure the hybrid gate (operator-side act).
     pub fn set_hybrid_gate(&mut self, gate: HybridGate) {
         self.hybrid_gate = Some(gate);
+    }
+
+    /// Configure the decision-receipt signer (operator-side act:
+    /// the signing keys come from operator configuration, never
+    /// from the client being gated). With a signer configured,
+    /// `server/discover` advertises the
+    /// `ai.qompass/phlowgard-receipt` extension; receipts are
+    /// issued only to clients that negotiate it.
+    pub fn set_receipt_issuer(&mut self, issuer: ReceiptIssuer) {
+        self.receipt_issuer = Some(issuer);
+    }
+
+    /// The configured receipt signer, if any (the handler reads
+    /// the advertisement from it).
+    pub fn receipt_issuer(&self) -> Option<&ReceiptIssuer> {
+        self.receipt_issuer.as_ref()
     }
 
     /// The configured hybrid gate, if any (a clone of the shared
@@ -255,16 +293,56 @@ impl<R: McpRuntime> McpServer<R> {
         passport: Option<&str>,
         nonce: Option<&str>,
     ) -> CallOutcome {
+        self.call_tool_receipted(name, args, caller, passport, nonce, false)
+            .0
+    }
+
+    /// [`McpServer::call_tool_with_passport`], plus the
+    /// decision-receipt extension's carriage: when
+    /// `receipts_negotiated` is set (the client negotiated
+    /// `ai.qompass/phlowgard-receipt` on this request) *and* a
+    /// receipt signer is configured, the phlowgard `decide()`
+    /// outcome this dispatch produces — allow or block — is
+    /// returned alongside the outcome as a signed receipt for
+    /// the handler to carry in the result `_meta` (or the
+    /// refusal's error `data`). In every other case the second
+    /// element is `None` and the outcome is exactly what
+    /// `call_tool_with_passport` produces: the extension is a
+    /// carriage, never a gate, and an unnegotiated call is
+    /// byte-identical to the pre-extension dispatch.
+    pub fn call_tool_receipted(
+        &mut self,
+        name: &str,
+        args: &Value,
+        caller: Option<&str>,
+        passport: Option<&str>,
+        nonce: Option<&str>,
+        receipts_negotiated: bool,
+    ) -> (CallOutcome, Option<Value>) {
+        // The receipt for this call's decision, once a gate has
+        // produced one. Stays `None` for every refusal an earlier
+        // layer produces: those calls were never decided by
+        // phlowgard, so there is no decision to receipt.
+        let mut receipt: Option<Value> = None;
         let Some(spec) = protocol::tool_spec(name) else {
-            return CallOutcome::refusal(INVALID_PARAMS, "Unknown Phlow tool");
+            return (
+                CallOutcome::refusal(INVALID_PARAMS, "Unknown Phlow tool"),
+                None,
+            );
         };
         if let Err(reason) = validate_arguments(args, &spec.input_schema) {
-            return CallOutcome::refusal(INVALID_PARAMS, reason.to_string());
+            return (
+                CallOutcome::refusal(INVALID_PARAMS, reason.to_string()),
+                None,
+            );
         }
         let args_obj = match phlow_json::object_map(args) {
             Ok(args_obj) => args_obj,
             Err(_) => {
-                return CallOutcome::refusal(INVALID_PARAMS, "Arguments must be an object");
+                return (
+                    CallOutcome::refusal(INVALID_PARAMS, "Arguments must be an object"),
+                    None,
+                );
             }
         };
         // The verified passport's task binding, when a passport
@@ -279,7 +357,7 @@ impl<R: McpRuntime> McpServer<R> {
                 .unwrap_or(0);
             match gate.check_claims(caller, passport, nonce, name, args_obj, now) {
                 Ok(claims) => task_binding = Some(claims.task_id),
-                Err(reason) => return CallOutcome::refusal(INVALID_PARAMS, reason),
+                Err(reason) => return (CallOutcome::refusal(INVALID_PARAMS, reason), None),
             }
         }
         // The trajectory gate: propose the call to phlowgard's
@@ -290,36 +368,98 @@ impl<R: McpRuntime> McpServer<R> {
         let mut hybrid_allowed = false;
         if let Some(gate) = &self.hybrid_gate {
             let Some(caller_name) = caller else {
-                return CallOutcome::refusal(
-                    INVALID_PARAMS,
-                    "phlowgard: caller has no transport identity",
+                return (
+                    CallOutcome::refusal(
+                        INVALID_PARAMS,
+                        "phlowgard: caller has no transport identity",
+                    ),
+                    None,
                 );
             };
+            // The receipt inputs, committed before the proposal
+            // is recorded (the proposal is the decision's output,
+            // not its input). Only computed when a receipt will
+            // actually be issued: negotiated *and* configured.
+            let inputs = if receipts_negotiated && self.receipt_issuer.is_some() {
+                gate.decision_inputs_digest(caller_name, task_binding.as_deref(), name, args)
+                    .ok()
+            } else {
+                None
+            };
             match gate.propose(caller_name, task_binding.as_deref(), name, args) {
-                Ok(Decision::Allow(info)) => {
-                    allowed = Some((caller_name.to_string(), task_binding.clone(), info.digest));
-                    hybrid_allowed = true;
+                Ok(decision) => {
+                    if let (Some(issuer), Some(inputs_hash)) = (&self.receipt_issuer, &inputs) {
+                        receipt = Some(issuer.issue(
+                            &decision,
+                            "hybrid",
+                            gate.policy().fingerprint(),
+                            inputs_hash,
+                            unix_now(),
+                        ));
+                    }
+                    match decision {
+                        Decision::Allow(info) => {
+                            allowed =
+                                Some((caller_name.to_string(), task_binding.clone(), info.digest));
+                            hybrid_allowed = true;
+                        }
+                        Decision::Block(info) => {
+                            return (
+                                CallOutcome::refusal(
+                                    INVALID_PARAMS,
+                                    trajectory::block_message(&info),
+                                ),
+                                receipt,
+                            );
+                        }
+                    }
                 }
-                Ok(Decision::Block(info)) => {
-                    return CallOutcome::refusal(INVALID_PARAMS, trajectory::block_message(&info));
-                }
-                Err(reason) => return CallOutcome::refusal(INVALID_PARAMS, reason),
+                Err(reason) => return (CallOutcome::refusal(INVALID_PARAMS, reason), None),
             }
         } else if let Some(gate) = &mut self.trajectory_gate {
             let Some(caller_name) = caller else {
-                return CallOutcome::refusal(
-                    INVALID_PARAMS,
-                    "phlowgard: caller has no transport identity",
+                return (
+                    CallOutcome::refusal(
+                        INVALID_PARAMS,
+                        "phlowgard: caller has no transport identity",
+                    ),
+                    None,
                 );
             };
+            let inputs = if receipts_negotiated && self.receipt_issuer.is_some() {
+                gate.decision_inputs_digest(caller_name, task_binding.as_deref(), name, args)
+                    .ok()
+            } else {
+                None
+            };
             match gate.propose(caller_name, task_binding.as_deref(), name, args) {
-                Ok(Decision::Allow(info)) => {
-                    allowed = Some((caller_name.to_string(), task_binding.clone(), info.digest));
+                Ok(decision) => {
+                    if let (Some(issuer), Some(inputs_hash)) = (&self.receipt_issuer, &inputs) {
+                        receipt = Some(issuer.issue(
+                            &decision,
+                            "trajectory",
+                            gate.policy().fingerprint(),
+                            inputs_hash,
+                            unix_now(),
+                        ));
+                    }
+                    match decision {
+                        Decision::Allow(info) => {
+                            allowed =
+                                Some((caller_name.to_string(), task_binding.clone(), info.digest));
+                        }
+                        Decision::Block(info) => {
+                            return (
+                                CallOutcome::refusal(
+                                    INVALID_PARAMS,
+                                    trajectory::block_message(&info),
+                                ),
+                                receipt,
+                            );
+                        }
+                    }
                 }
-                Ok(Decision::Block(info)) => {
-                    return CallOutcome::refusal(INVALID_PARAMS, trajectory::block_message(&info));
-                }
-                Err(reason) => return CallOutcome::refusal(INVALID_PARAMS, reason),
+                Err(reason) => return (CallOutcome::refusal(INVALID_PARAMS, reason), None),
             }
         }
         let outcome = self.execute_tool(name, args_obj, caller);
@@ -351,7 +491,7 @@ impl<R: McpRuntime> McpServer<R> {
             // completed call into a refusal after the fact.
             eprintln!("phlow-mcp: {reason}");
         }
-        outcome
+        (outcome, receipt)
     }
 
     /// Dispatch one `flow_attention_*` tool against the shared

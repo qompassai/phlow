@@ -17,10 +17,12 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use sha2::{Digest, Sha256};
+
 use crate::EVENTS_MAX;
 use crate::error::FlowError;
 use crate::event::{Event, JoinSpec, ProposedAction};
-use crate::gate::{Decision, decide};
+use crate::gate::{Decision, action_digest, decide};
 use crate::label::{Label, LabelSnapshot};
 use crate::policy::Policy;
 
@@ -230,6 +232,28 @@ impl Trajectory {
             from: from.to_string(),
             join,
         })
+    }
+
+    /// A commitment to the exact inputs `decide` will consume for
+    /// `action` over the current log: SHA-256 over the canonical
+    /// JSON of the policy fingerprint, the pre-decision log, and
+    /// the action digest. The log and the action themselves are
+    /// never exposed by this digest — it binds a decision to its
+    /// inputs without carrying them, which is what an external
+    /// receipt (the `ai.qompass/phlowgard-receipt` extension) needs:
+    /// a holder who knows the inputs can recompute it, and nobody
+    /// else learns anything from it. Call it *before*
+    /// [`Trajectory::propose`]: the proposal and verdict events
+    /// `propose` appends are outputs of the decision, not inputs.
+    pub fn decision_inputs_digest(&self, action: &ProposedAction) -> String {
+        let canonical = serde_json::json!({
+            "policy": self.policy.fingerprint(),
+            "log": self.events,
+            "action_digest": action_digest(&self.policy, action),
+        });
+        let mut hasher = Sha256::new();
+        hasher.update(canonical.to_string().as_bytes());
+        format!("{:x}", hasher.finalize())
     }
 
     /// Propose an action to the gate: decide over the current log,

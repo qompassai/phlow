@@ -46,6 +46,13 @@ toml = "0.8"
 # (hand-off H1). Pure-Rust, no-FFI; used only to verify issuer
 # signatures and, in tests, to mint fixture passports.
 p256 = { version = "0.13", features = ["ecdsa", "std"] }
+# ed25519-dalek + ml-dsa: the estate's hybrid signature pair
+# (the phlow-experiment registry's shape), here signing and
+# verifying phlowgard decision receipts
+# (src/receipt.rs). Pinned to the exact versions the workspace
+# already carries; both signature schemes are deterministic.
+ed25519-dalek = "=3.0.0"
+ml-dsa = "=0.1.1"
 # sha2: passport task_hash binding (sha256 of the task text).
 sha2 = "0.10"
 

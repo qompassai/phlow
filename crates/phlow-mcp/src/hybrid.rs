@@ -234,6 +234,34 @@ impl HybridGate {
             .map_err(|err| format!("phlowgard: {err}"))
     }
 
+    /// The receipt inputs hash for the call `propose` is about
+    /// to decide, under the same discipline as the trajectory
+    /// gate's: computed before the proposal is recorded, bound
+    /// to the caller. Looking the session up creates it,
+    /// exactly as `propose` would.
+    pub fn decision_inputs_digest(
+        &self,
+        caller: &str,
+        task: Option<&str>,
+        tool: &str,
+        args: &Value,
+    ) -> Result<String, String> {
+        let key = key_for(caller, task);
+        let action = ProposedAction::ToolCall {
+            tool: tool.to_string(),
+            args: args.clone(),
+        };
+        let mut inner = self.lock();
+        let digest = Self::session(&mut inner, &key)?.decision_inputs_digest(&action);
+        Ok(crate::receipt::inputs_hash(&digest, caller))
+    }
+
+    /// The policy every session trajectory is evaluated under.
+    pub fn policy(&self) -> Arc<Policy> {
+        let inner = self.lock();
+        Arc::clone(&inner.policy)
+    }
+
     /// Record a successful execution's result (success-only,
     /// the runtime's rule, as in A).
     pub fn record_result(
