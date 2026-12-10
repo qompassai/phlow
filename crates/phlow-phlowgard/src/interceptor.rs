@@ -234,10 +234,7 @@ pub fn gate_descriptor() -> InterceptorDescriptor {
         ),
         kind: InterceptorKind::Validation,
         hooks: vec![Hook {
-            events: vec![
-                TOOLS_CALL_EVENT.to_string(),
-                MESSAGE_EVENT.to_string(),
-            ],
+            events: vec![TOOLS_CALL_EVENT.to_string(), MESSAGE_EVENT.to_string()],
             phase: Phase::Request,
         }],
         mode: InterceptorMode::Active,
@@ -254,15 +251,17 @@ pub fn sanitizer_descriptor(sanitizer: &Sanitizer) -> InterceptorDescriptor {
     InterceptorDescriptor {
         name: sanitizer.name.clone(),
         version: None,
-        description: Some(match sanitizer.kind {
-            SanitizerKind::RedactFields => {
-                "Replaces the named argument fields' values with [REDACTED]."
+        description: Some(
+            match sanitizer.kind {
+                SanitizerKind::RedactFields => {
+                    "Replaces the named argument fields' values with [REDACTED]."
+                }
+                SanitizerKind::DropParts => {
+                    "Drops every non-text part from the payload's parts array."
+                }
             }
-            SanitizerKind::DropParts => {
-                "Drops every non-text part from the payload's parts array."
-            }
-        }
-        .to_string()),
+            .to_string(),
+        ),
         kind: InterceptorKind::Mutation,
         hooks: vec![Hook {
             events: vec![TOOLS_CALL_EVENT.to_string()],

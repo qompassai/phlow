@@ -4,7 +4,8 @@
 //! suggestions, no fabricated mutation results, no softened
 //! severities).
 
-use phlow_phlowgard::event::ProposedAction;
+use phlow_phlowgard::LabelDelta;
+use phlow_phlowgard::event::{Event, JoinSpec, ProposedAction};
 use phlow_phlowgard::gate::Decision;
 use phlow_phlowgard::interceptor::{
     InterceptorKind, Phase, Severity, gate_descriptor, interceptors_list, mutation_result,
@@ -46,6 +47,18 @@ fn send_email(recipient: &str) -> ProposedAction {
         tool: "send_email".to_string(),
         args: json!({ "recipient": recipient, "secret": "hunter2" }),
     }
+}
+
+/// A log whose received message joined the `self` audience into the
+/// session label. An empty log decides from the top label (every
+/// reader covered), so nothing audience-shaped can block against it;
+/// after this join only op@example.com is covered, and a send to
+/// dev@example.com blocks with the reader named.
+fn narrowed_log() -> Vec<Event> {
+    vec![Event::MessageReceived {
+        from: "agent:a".to_string(),
+        join: JoinSpec::Delta(LabelDelta::audience(&["self"])),
+    }]
 }
 
 // ---------------------------------------------------------------------
@@ -126,7 +139,7 @@ fn mutation_result_reports_the_transform() {
 fn block_maps_to_error_with_every_finding() {
     let policy = policy();
     let action = send_email("dev@example.com");
-    let decision = decide(&policy, &[], &action);
+    let decision = decide(&policy, &narrowed_log(), &action);
     let Decision::Block(block) = &decision else {
         panic!("expected a block, got {decision:?}");
     };
@@ -162,7 +175,7 @@ fn block_suggestion_is_exactly_the_sanitized_payload() {
     let ProposedAction::ToolCall { args, .. } = &action else {
         unreachable!();
     };
-    let decision = decide(&policy, &[], &action);
+    let decision = decide(&policy, &narrowed_log(), &action);
     assert!(matches!(decision, Decision::Block(_)));
     let result = validation_result(&policy, &action, &decision);
     assert_eq!(result.suggestions.len(), 1);
