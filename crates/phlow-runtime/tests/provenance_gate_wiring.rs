@@ -281,9 +281,7 @@ fn gated_loop_holds_response_supplied_write_and_grants_user_supplied_one() {
     // The gate session recorded both calls' provenance: the held
     // write carries the attention mark and names /content; the
     // granted write is unmarked.
-    let events = rt
-        .provenance_session_events()
-        .expect("gate session exists");
+    let events = rt.provenance_session_events().expect("gate session exists");
     let maps: Vec<&phlow_phlowgard::ProvenanceMap> = events
         .iter()
         .filter_map(|event| match event {
@@ -297,10 +295,8 @@ fn gated_loop_holds_response_supplied_write_and_grants_user_supplied_one() {
         .find(|map| map.violations.contains(&"/content".to_string()))
         .expect("the steered write's map names the violation");
     assert!(
-        held.values
-            .iter()
-            .any(|value| value.path == "/content"
-                && value.class == phlow_phlowgard::ValueClass::ResponseSupplied),
+        held.values.iter().any(|value| value.path == "/content"
+            && value.class == phlow_phlowgard::ValueClass::ResponseSupplied),
         "the code classifies response-supplied: {held:?}"
     );
     let granted = maps
@@ -308,11 +304,8 @@ fn gated_loop_holds_response_supplied_write_and_grants_user_supplied_one() {
         .find(|map| map.violations.is_empty())
         .expect("the dictated write's map is clean");
     assert!(
-        granted
-            .values
-            .iter()
-            .any(|value| value.path == "/content"
-                && value.class == phlow_phlowgard::ValueClass::UserSupplied),
+        granted.values.iter().any(|value| value.path == "/content"
+            && value.class == phlow_phlowgard::ValueClass::UserSupplied),
         "the dictated content classifies user-supplied: {granted:?}"
     );
     let marked = events.iter().any(|event| matches!(
