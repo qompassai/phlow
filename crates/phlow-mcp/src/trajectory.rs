@@ -193,6 +193,32 @@ impl TrajectoryGate {
             .map_err(|err| format!("phlowgard: {err}"))
     }
 
+    /// The receipt inputs hash for the call `propose` is about
+    /// to decide: the caller-bound commitment to (policy, log,
+    /// action) the decision-receipt extension carries. Computed
+    /// *before* the proposal is recorded — the proposal and
+    /// verdict events are the decision's outputs, not its
+    /// inputs. Looking the session up creates it, exactly as
+    /// `propose` would.
+    pub fn decision_inputs_digest(
+        &mut self,
+        caller: &str,
+        task: Option<&str>,
+        tool: &str,
+        args: &Value,
+    ) -> Result<String, String> {
+        let key = SessionKey {
+            caller: caller.to_string(),
+            task: task.map(str::to_string),
+        };
+        let action = ProposedAction::ToolCall {
+            tool: tool.to_string(),
+            args: args.clone(),
+        };
+        let digest = self.session(&key)?.decision_inputs_digest(&action);
+        Ok(crate::receipt::inputs_hash(&digest, caller))
+    }
+
     /// Record a successfully executed call's result — the
     /// contract's delta and effects enter the trajectory's
     /// label, exactly as the runtime records them. Failed

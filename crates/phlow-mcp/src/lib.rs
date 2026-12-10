@@ -28,6 +28,7 @@ pub mod hybrid;
 pub mod json_ascii;
 pub mod passport;
 pub mod protocol;
+pub mod receipt;
 pub mod schema;
 pub mod server;
 pub mod trajectory;
@@ -50,6 +51,10 @@ pub use protocol::{
     MAX_FRAME_BYTES, META_CLIENT_CAPABILITIES, META_CLIENT_INFO, META_PROTOCOL_VERSION,
     META_SERVER_INFO, METHOD_NOT_FOUND, MODERN_PROTOCOL_VERSION, PARSE_ERROR, SERVER_NAME,
     SERVER_VERSION, ToolSpec, rmcp_tool, rmcp_tools, tool_spec, tool_specs,
+};
+pub use receipt::{
+    EXTENSION_ID as RECEIPT_EXTENSION_ID, EXTENSION_REVISION as RECEIPT_EXTENSION_REVISION,
+    ReceiptIssuer, ReceiptVerifyingKeys, verify_receipt,
 };
 pub use schema::validate_arguments;
 pub use server::{CallOutcome, FakeRuntime, McpRuntime, McpServer};
