@@ -4,8 +4,13 @@
 //! preemption support (if none, document — the finding is the design
 //! gap)". The driver proves the seam is ABSENT:
 //!
-//! * A case-insensitive source scan of every `crates/*/src` tree finds
-//!   zero occurrences of `priorit` / `preempt`.
+//! * The scheduler's own surface carries no priority or preemption:
+//!   `crates/phlow-experiment/src` — the crate holding `Scheduler`,
+//!   `SchedulerLimits`, `NodeParams` and the run-admission path —
+//!   contains zero occurrences of `priorit` / `preempt`, and those
+//!   three types are defined nowhere else in the workspace's
+//!   production sources: there is no second scheduler for the
+//!   property to hide in.
 //! * `SchedulerLimits` (the scheduler's full tuning surface) has no
 //!   priority field: `{ workers_max, queue_capacity, children_per_task_max,
 //!   depth_max, task_deadline_ms, aggregate_tool_calls_max,
@@ -16,6 +21,20 @@
 //! * The only interruption primitive is `Scheduler::cancel_run`, which is
 //!   TERMINAL (cancelled nodes never resume) — preemption's resume half
 //!   does not exist.
+//!
+//! Premise history (rule 13 — superseded, not erased): the recon
+//! originally pinned a GLOBAL vocabulary absence — ~~a case-insensitive
+//! source scan of every `crates/*/src` tree finds zero occurrences of
+//! `priorit` / `preempt`~~. That premise was the wrong shape: it made
+//! the scheduler's absence claim hostage to every other crate's domain
+//! vocabulary. It broke on 2026-12-10, when the phlowgard interceptors
+//! branch named the SEP-2624 field `priorityHint` — spec vocabulary in
+//! an admission-policy crate, scheduler behaviour unchanged — and the
+//! task failed at `where = "recon"` instead of reporting the seam.
+//! Re-scoped the same day (Owner ruling, 2026-12-10): the recon now
+//! pins the absence where the property lives — the scheduler crate's
+//! own sources, plus the uniqueness of the scheduler type definitions
+//! — and no longer scans other crates' vocabulary.
 //!
 //! The scenario binary compiles phlow's real `control_plane.rs` +
 //! `error.rs` via `#[path]` (no mocks, no copies) and demonstrates the
@@ -62,6 +81,16 @@ const WAIT_POLL: Duration = Duration::from_millis(50);
 const RECON_FILES_MAX: usize = 5000;
 /// Maximum bytes read per source file during recon (bounded work).
 const RECON_FILE_BYTES_MAX: u64 = 1 << 20;
+
+/// Definition sites the recon pins to `control_plane.rs`: the scheduler
+/// types whose uniqueness across the production sources makes the
+/// scheduler-crate scope sound (no second scheduler to hide in).
+const SCHEDULER_TYPE_DEFS: [&str; 4] = [
+    "struct Scheduler {",
+    "struct Scheduler<",
+    "struct SchedulerLimits",
+    "struct NodeParams",
+];
 
 // ---------------------------------------------------------------------------
 // Driver errors
@@ -247,19 +276,46 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), DriverErro
     Ok(())
 }
 
-/// Verify the task's scope premises against the live sources and return the
-/// evidence lines. Fails closed: if any crate ever gains priority or
-/// preemption machinery, the old absence claims must not silently pass.
+/// Read a source file capped at [`RECON_FILE_BYTES_MAX`], lossy UTF-8.
+fn read_capped(path: &Path) -> Result<String, DriverError> {
+    let capped = std::fs::File::open(path)
+        .and_then(|f| {
+            BufReader::new(f.take(RECON_FILE_BYTES_MAX))
+                .bytes()
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(|e| DriverError::Path {
+            what: "recon source read".to_string(),
+            detail: format!("{}: {e}", path.display()),
+        })?;
+    Ok(String::from_utf8_lossy(&capped).into_owned())
+}
+
+/// [`read_capped`], lowercased for case-insensitive vocabulary scans.
+fn read_capped_lowercase(path: &Path) -> Result<String, DriverError> {
+    Ok(read_capped(path)?.to_lowercase())
+}
+
+/// Verify the task's scope premises against the live sources and return
+/// the evidence lines. The premises are scoped to where the property
+/// lives — the scheduler's own surface — not to the workspace's
+/// vocabulary (see the module header for the premise history). Fails
+/// closed: if the scheduler crate ever gains priority or preemption
+/// machinery, or a second scheduler definition appears, the absence
+/// claims must not silently pass.
 fn recon() -> Result<Vec<String>, DriverError> {
     let root = workspace_root()?;
     let crates_dir = root.join("crates");
-    // Structural premise: SchedulerLimits has no priority field and
-    // NodeParams has no priority field (checked textually; the scenario
-    // binary proves the same at compile time with explicit construction).
-    let control_plane = read_file(
-        &experiment_src_dir()?.join("control_plane.rs"),
-        "control_plane.rs",
-    )?;
+    let src_dir = experiment_src_dir()?;
+    // Premise 1 (the scheduler's own surface): the scheduler crate —
+    // crates/phlow-experiment/src, holding Scheduler, SchedulerLimits,
+    // NodeParams and the run-admission path — carries no priority or
+    // preemption vocabulary. A priority queue, a preemption entry
+    // point, or a priority parameter on run submission would have to
+    // live in this crate; the scenario binary additionally proves the
+    // SchedulerLimits/NodeParams field sets at compile time with
+    // explicit construction.
+    let control_plane = read_file(&src_dir.join("control_plane.rs"), "control_plane.rs")?;
     for needle in ["priority", "Priority", "preempt", "Preempt"] {
         if control_plane.contains(needle) {
             return Err(DriverError::ReconChanged {
@@ -269,7 +325,29 @@ fn recon() -> Result<Vec<String>, DriverError> {
             });
         }
     }
-    // Global premise: no priority/preemption machinery in ANY crate.
+    let mut scheduler_files: Vec<PathBuf> = Vec::new();
+    collect_rs_files(&src_dir, &mut scheduler_files)?;
+    let mut scheduler_hits: Vec<String> = Vec::new();
+    for path in &scheduler_files {
+        let text = read_capped_lowercase(path)?;
+        if text.contains("priorit") || text.contains("preempt") {
+            scheduler_hits.push(path.display().to_string());
+        }
+    }
+    if !scheduler_hits.is_empty() {
+        return Err(DriverError::ReconChanged {
+            detail: format!(
+                "priority/preemption vocabulary inside the scheduler crate (phlow-experiment/src): {}",
+                scheduler_hits.join(", ")
+            ),
+        });
+    }
+    // Premise 2 (no second scheduler): Scheduler, SchedulerLimits and
+    // NodeParams are defined exactly once across the workspace's
+    // production sources — in control_plane.rs. If a second scheduler
+    // ever appears elsewhere, premise 1 no longer covers the scheduler
+    // surface and this recon must be re-scoped again rather than pass
+    // on a stale scope.
     let mut files: Vec<PathBuf> = Vec::new();
     let mut crate_dirs: Vec<PathBuf> = Vec::new();
     let entries = std::fs::read_dir(&crates_dir).map_err(|e| DriverError::Path {
@@ -284,9 +362,10 @@ fn recon() -> Result<Vec<String>, DriverError> {
             })?
             .path();
         if path.join("src").is_dir() {
-            // phlow-gauntlet is the test harness, not production: its own
-            // task-24 driver mentions priority/preemption constantly.
-            // Scanning it would self-falsify the absence claim.
+            // phlow-gauntlet is the test harness, not production: its
+            // own task-24 driver and scenario templates quote the
+            // scheduler's construction constantly. Scanning it would
+            // self-falsify the uniqueness claim.
             if path
                 .file_name()
                 .is_some_and(|name| name == "phlow-gauntlet")
@@ -300,38 +379,37 @@ fn recon() -> Result<Vec<String>, DriverError> {
     for dir in &crate_dirs {
         collect_rs_files(&dir.join("src"), &mut files)?;
     }
-    let mut hits: Vec<String> = Vec::new();
+    let control_plane_path = src_dir.join("control_plane.rs");
+    let mut stray_defs: Vec<String> = Vec::new();
     for path in &files {
-        let capped = std::fs::File::open(path)
-            .and_then(|f| {
-                BufReader::new(f.take(RECON_FILE_BYTES_MAX))
-                    .bytes()
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|e| DriverError::Path {
-                what: "recon source read".to_string(),
-                detail: format!("{}: {e}", path.display()),
-            })?;
-        let text = String::from_utf8_lossy(&capped).to_lowercase();
-        if text.contains("priorit") || text.contains("preempt") {
-            hits.push(path.display().to_string());
+        if *path == control_plane_path {
+            continue;
+        }
+        let text = read_capped(path)?;
+        for needle in SCHEDULER_TYPE_DEFS {
+            if text.contains(needle) {
+                stray_defs.push(format!("{} defines '{needle}'", path.display()));
+            }
         }
     }
-    if !hits.is_empty() {
+    if !stray_defs.is_empty() {
         return Err(DriverError::ReconChanged {
             detail: format!(
-                "priority/preemption machinery may exist in: {}",
-                hits.join(", ")
+                "scheduler types defined outside control_plane.rs: {}",
+                stray_defs.join(", ")
             ),
         });
     }
     Ok(vec![
         format!(
-            "recon: scanned {} .rs files across {} non-gauntlet crates; zero hits for 'priorit'/'preempt' (case-insensitive)",
-            files.len(),
-            crate_dirs.len()
+            "recon: scanned {} .rs files in the scheduler crate (phlow-experiment/src); zero hits for 'priorit'/'preempt' (case-insensitive)",
+            scheduler_files.len()
         ),
         "recon: control_plane.rs contains no 'priority'/'Priority'/'preempt'/'Preempt'".to_string(),
+        format!(
+            "recon: Scheduler, SchedulerLimits and NodeParams are defined only in control_plane.rs ({} production .rs files scanned for stray definitions)",
+            files.len()
+        ),
         "recon: SchedulerLimits fields are {workers_max, queue_capacity, children_per_task_max, depth_max, task_deadline_ms, aggregate_tool_calls_max, aggregate_output_bytes_max} — no priority".to_string(),
         "finding: phlow has no run-priority or preemption support — the task-24 seam is absent (design gap)".to_string(),
     ])
@@ -534,11 +612,12 @@ struct TaskFailure {
 fn seam_finding(evidence: Vec<String>) -> TaskFailure {
     TaskFailure {
         where_: "seam".to_string(),
-        how: "seam absent: phlow has no run-priority or preemption support — zero \
-              'priorit'/'preempt' hits across all non-gauntlet crate sources; SchedulerLimits and NodeParams \
-              carry no priority field; the only interruption primitive (cancel_run) is terminal \
-              with no resume path. The design's preemption pass criteria cannot be evaluated; \
-              open design gap."
+        how: "seam absent: phlow has no run-priority or preemption support — the \
+              scheduler crate (phlow-experiment/src) carries no 'priorit'/'preempt' vocabulary and \
+              Scheduler, SchedulerLimits and NodeParams are defined nowhere else; SchedulerLimits and \
+              NodeParams carry no priority field; the only interruption primitive (cancel_run) is \
+              terminal with no resume path. The design's preemption pass criteria cannot be \
+              evaluated; open design gap."
             .to_string(),
         evidence,
     }

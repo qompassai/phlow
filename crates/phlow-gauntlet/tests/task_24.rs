@@ -1,9 +1,12 @@
 //! Integration tests for task-24 (priority preemption).
 //!
 //! The seam is ABSENT: phlow has no run-priority or preemption support —
-//! a case-insensitive scan of every non-gauntlet `crates/*/src` tree finds
-//! zero 'priorit'/'preempt' hits, `SchedulerLimits`/`NodeParams` carry no
-//! priority field, and `cancel_run` is terminal with no resume path. The
+//! the scheduler crate (`phlow-experiment/src`) carries no
+//! 'priorit'/'preempt' vocabulary and the scheduler types are defined
+//! nowhere else in the production sources, `SchedulerLimits`/`NodeParams`
+//! carry no priority field, and `cancel_run` is terminal with no resume
+//! path. (Premise re-scoped 2026-12-10 — see the task-24 module header
+//! for what the recon pinned before and why it changed.) The
 //! four cases pin that honest finding against phlow's real scheduler
 //! sources (compiled in via `#[path]`): 2 validation, 2 adversarial.
 //!
