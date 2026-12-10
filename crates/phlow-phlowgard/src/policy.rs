@@ -509,6 +509,11 @@ impl Policy {
     }
 
     /// Sanitizers applying to `contract`, in declaration order.
+    /// Every sanitizer the policy declares, in declaration order.
+    pub fn sanitizers(&self) -> &[Sanitizer] {
+        &self.sanitizers
+    }
+
     pub fn sanitizers_for(&self, contract: &ToolContract) -> Vec<&Sanitizer> {
         self.sanitizers
             .iter()
