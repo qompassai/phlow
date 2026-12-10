@@ -39,7 +39,14 @@
 //! cancellation is cooperative — a cancel that arrives while a
 //! run is executing does not rewrite its outcome, and a cancel
 //! that arrives before dispatch (or while held) lands as
-//! `cancelled`.
+//! `cancelled`. A task may sit in `working` for at most
+//! [`TASK_WORKING_DEADLINE_MS`]; past that the run is presumed
+//! wedged and the record is failed with a typed outcome-unknown
+//! error the next time the store touches it, so a dead worker
+//! can neither hang a polling client forever nor brick the
+//! bounded store. A held (`input_required`) task is exempt: it
+//! waits on a named human decision, and the operator's remedy
+//! for an abandoned hold is `tasks/cancel`.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -69,6 +76,23 @@ pub const TASK_TTL_MS: u64 = 3_600_000;
 
 /// Suggested polling interval advertised on every task.
 pub const TASK_POLL_INTERVAL_MS: u64 = 250;
+
+/// Longest a task may remain in `working` before the store
+/// presumes its run wedged and fails it (see
+/// [`WORKING_DEADLINE_MESSAGE`]). Twelve times the terminal
+/// TTL and far beyond any bounded `flow_run` or broker lease —
+/// the point is boundedness, not tightness: no task may occupy
+/// the store, or a polling client, forever.
+pub const TASK_WORKING_DEADLINE_MS: u64 = 14_400_000;
+
+/// Typed failure carried by a task failed for exceeding its
+/// working deadline: the run never landed an outcome, so the
+/// honest terminal state is failure with the outcome unknown
+/// (the async-tool discipline's end-a-call-early wording,
+/// adapted to this surface).
+pub const WORKING_DEADLINE_MESSAGE: &str = "task working deadline exceeded: \
+    the run did not reach a terminal state within its working \
+    deadline; its outcome is unknown";
 
 /// The `inputRequests` key of the operator-approval elicitation
 /// on a held task. The operator's `tasks/update` response must
@@ -137,6 +161,10 @@ struct TaskRecord {
     held: Option<HeldCall>,
     /// A cooperative cancel arrived while the task was working.
     cancel_requested: bool,
+    /// When the record entered `working` (creation, or release
+    /// from the hold); `None` in every other state. The working
+    /// deadline is measured from here.
+    working_since: Option<Instant>,
 }
 
 impl TaskRecord {
@@ -163,6 +191,45 @@ impl TaskRecord {
         if self.payload.status().is_terminal() && self.terminal_at.is_none() {
             self.terminal_at = Some(Instant::now());
         }
+        // The working clock runs exactly while the record is in
+        // `working`: entering the state (re)starts it, leaving
+        // the state clears it. (The one mutation that stays in
+        // `working` — recording a cancel request — does not call
+        // `transition`, so the clock keeps its start.)
+        self.working_since = if matches!(self.payload, TaskPayload::Working) {
+            Some(Instant::now())
+        } else {
+            None
+        };
+    }
+
+    /// Whether the record has sat in `working` past its
+    /// deadline and its run must be presumed wedged.
+    fn working_overdue(&self, now: Instant) -> bool {
+        match self.working_since {
+            Some(since) => {
+                matches!(self.payload, TaskPayload::Working)
+                    && now.duration_since(since) >= Duration::from_millis(TASK_WORKING_DEADLINE_MS)
+            }
+            None => false,
+        }
+    }
+
+    /// Fail the record if it is past its working deadline;
+    /// returns whether it transitioned. A worker that lands its
+    /// outcome afterwards still records it through
+    /// [`TaskStore::finish`] — the same posture as a
+    /// mid-execution cancel, where the landed outcome stands.
+    fn apply_working_deadline(&mut self, now: Instant) -> bool {
+        if !self.working_overdue(now) {
+            return false;
+        }
+        self.payload = TaskPayload::Failed {
+            error: error_object(crate::protocol::INTERNAL_ERROR, WORKING_DEADLINE_MESSAGE),
+        };
+        self.status_message = None;
+        self.transition();
+        true
     }
 
     /// Whether the record is a terminal record past its TTL and
@@ -214,6 +281,7 @@ impl TaskStore {
     pub fn create(&self, held: Option<HeldCall>, task_text: &str) -> Result<Task, TaskStoreFull> {
         let mut inner = self.inner.lock().expect("task store lock");
         sweep_expired(&mut inner);
+        fail_overdue_working(&mut inner);
         if inner.records.len() >= TASKS_MAX {
             return Err(TaskStoreFull);
         }
@@ -234,6 +302,11 @@ impl TaskStore {
             ),
             None => (TaskPayload::Working, None, None),
         };
+        let working_since = if held.is_none() {
+            Some(Instant::now())
+        } else {
+            None
+        };
         let record = TaskRecord {
             payload,
             status_message,
@@ -242,6 +315,7 @@ impl TaskStore {
             terminal_at: None,
             held,
             cancel_requested: false,
+            working_since,
         };
         let task = record.wire_task(&id);
         inner.records.insert(id, record);
@@ -252,6 +326,7 @@ impl TaskStore {
     /// is unknown (including swept past its TTL).
     pub fn snapshot(&self, id: &str) -> Option<DetailedTask> {
         let mut inner = self.inner.lock().expect("task store lock");
+        fail_overdue_working(&mut inner);
         if let Some(record) = inner.records.get(id)
             && record.expired(Instant::now())
         {
@@ -272,6 +347,7 @@ impl TaskStore {
     /// and leave the task held.
     pub fn update(&self, id: &str, responses: &InputResponses) -> Result<UpdateOutcome, String> {
         let mut inner = self.inner.lock().expect("task store lock");
+        fail_overdue_working(&mut inner);
         let Some(record) = inner.records.get_mut(id) else {
             return Err(format!("unknown task: {id}"));
         };
@@ -306,6 +382,7 @@ impl TaskStore {
     /// outcome); a terminal task is a no-op acknowledgement.
     pub fn cancel(&self, id: &str) -> Result<(), String> {
         let mut inner = self.inner.lock().expect("task store lock");
+        fail_overdue_working(&mut inner);
         let Some(record) = inner.records.get_mut(id) else {
             return Err(format!("unknown task: {id}"));
         };
@@ -332,6 +409,9 @@ impl TaskStore {
         let Some(record) = inner.records.get_mut(id) else {
             return false;
         };
+        if record.apply_working_deadline(Instant::now()) {
+            return false;
+        }
         if record.cancel_requested && matches!(record.payload, TaskPayload::Working) {
             record.payload = TaskPayload::Cancelled;
             record.transition();
@@ -367,6 +447,19 @@ pub struct TaskStoreFull;
 fn sweep_expired(inner: &mut StoreInner) {
     let now = Instant::now();
     inner.records.retain(|_, record| !record.expired(now));
+}
+
+/// Fail every record past its working deadline (see
+/// [`TaskRecord::apply_working_deadline`]). Applied lazily at
+/// the store's entry points: the store has no timer thread, so
+/// a wedged task transitions the next time any call touches
+/// the store — and a polling client therefore always observes
+/// the terminal truth rather than `working` forever.
+fn fail_overdue_working(inner: &mut StoreInner) {
+    let now = Instant::now();
+    for record in inner.records.values_mut() {
+        record.apply_working_deadline(now);
+    }
 }
 
 /// The wire name of a task status (the extension's snake_case).
@@ -543,6 +636,108 @@ mod tests {
         );
         let snapshot = store.snapshot(&task.task_id).expect("snapshot");
         assert_eq!(snapshot.status(), TaskStatus::Completed);
+    }
+
+    /// Age a record's working clock past the deadline.
+    fn age_working_past_deadline(store: &TaskStore, id: &str) {
+        let mut inner = store.inner.lock().expect("task store lock");
+        let record = inner.records.get_mut(id).expect("record");
+        record.working_since = Some(
+            Instant::now()
+                .checked_sub(Duration::from_millis(TASK_WORKING_DEADLINE_MS + 1_000))
+                .expect("system uptime exceeds the working deadline"),
+        );
+    }
+
+    #[test]
+    fn working_task_past_deadline_fails_with_outcome_unknown() {
+        let store = TaskStore::new();
+        let task = store.create(None, "ignored").expect("create");
+        age_working_past_deadline(&store, &task.task_id);
+        let snapshot = store.snapshot(&task.task_id).expect("snapshot");
+        assert_eq!(snapshot.status(), TaskStatus::Failed);
+        match &snapshot.payload {
+            TaskPayload::Failed { error } => {
+                assert_eq!(
+                    error.get("message").and_then(Value::as_str),
+                    Some(WORKING_DEADLINE_MESSAGE)
+                );
+            }
+            other => panic!("expected failed payload, got {other:?}"),
+        }
+        // The failed record is retained for its terminal TTL,
+        // not swept on the spot: a later poll reads the same
+        // terminal state.
+        let snapshot = store.snapshot(&task.task_id).expect("snapshot");
+        assert_eq!(snapshot.status(), TaskStatus::Failed);
+    }
+
+    #[test]
+    fn working_task_within_deadline_is_untouched() {
+        let store = TaskStore::new();
+        let task = store.create(None, "ignored").expect("create");
+        {
+            let mut inner = store.inner.lock().expect("task store lock");
+            let record = inner.records.get_mut(&task.task_id).expect("record");
+            record.working_since = Some(
+                Instant::now()
+                    .checked_sub(Duration::from_millis(TASK_WORKING_DEADLINE_MS - 1_000))
+                    .expect("system uptime exceeds the working deadline"),
+            );
+        }
+        let snapshot = store.snapshot(&task.task_id).expect("snapshot");
+        assert_eq!(snapshot.status(), TaskStatus::Working);
+    }
+
+    #[test]
+    fn held_task_is_deadline_exempt() {
+        let store = TaskStore::new();
+        let task = store
+            .create(Some(held_call()), "do the thing")
+            .expect("create");
+        // Even with a stale clock value planted, a held record
+        // is not in `working` and cannot deadline-fail: it waits
+        // on the operator's decision.
+        {
+            let mut inner = store.inner.lock().expect("task store lock");
+            let record = inner.records.get_mut(&task.task_id).expect("record");
+            record.working_since = Some(
+                Instant::now()
+                    .checked_sub(Duration::from_millis(TASK_WORKING_DEADLINE_MS + 1_000))
+                    .expect("system uptime exceeds the working deadline"),
+            );
+        }
+        let snapshot = store.snapshot(&task.task_id).expect("snapshot");
+        assert_eq!(snapshot.status(), TaskStatus::InputRequired);
+    }
+
+    #[test]
+    fn released_task_clock_starts_at_release() {
+        let store = TaskStore::new();
+        let task = store
+            .create(Some(held_call()), "do the thing")
+            .expect("create");
+        let outcome = store
+            .update(&task.task_id, &approve_responses())
+            .expect("update");
+        assert!(matches!(outcome, UpdateOutcome::Released(_)));
+        // Fresh from release, the task is inside its deadline.
+        let snapshot = store.snapshot(&task.task_id).expect("snapshot");
+        assert_eq!(snapshot.status(), TaskStatus::Working);
+        // Aged past the deadline from release, it fails.
+        age_working_past_deadline(&store, &task.task_id);
+        let snapshot = store.snapshot(&task.task_id).expect("snapshot");
+        assert_eq!(snapshot.status(), TaskStatus::Failed);
+    }
+
+    #[test]
+    fn create_applies_the_deadline_to_wedged_records() {
+        let store = TaskStore::new();
+        let wedged = store.create(None, "ignored").expect("create");
+        age_working_past_deadline(&store, &wedged.task_id);
+        let _second = store.create(None, "ignored").expect("create");
+        let snapshot = store.snapshot(&wedged.task_id).expect("snapshot");
+        assert_eq!(snapshot.status(), TaskStatus::Failed);
     }
 
     #[test]
