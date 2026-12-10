@@ -441,6 +441,24 @@ mod tests {
     }
 
     #[test]
+    fn tasks_extension_frames_forward_verbatim() {
+        // SEP-2663: the guard has no tasks-specific refusal; the
+        // three task methods forward to the SDK, whose handler
+        // owns them (phlow-mcp `tasks`).
+        for method in ["tasks/get", "tasks/update", "tasks/cancel"] {
+            let frame = format!(
+                "{{\"id\":9,\"jsonrpc\":\"2.0\",\"method\":\"{method}\",\"params\":{{\"taskId\":\"task-1-1\"}}}}"
+            );
+            match classify_str(&frame) {
+                GuardAction::Forward(bytes) => {
+                    assert_eq!(String::from_utf8(bytes).expect("utf8"), frame);
+                }
+                other => panic!("{method} must forward, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn framing_errors_follow_the_fleet_contract() {
         match classify_str("this is not json") {
             GuardAction::Respond(f) => {

@@ -293,7 +293,27 @@ fn serve(runtime: wiring::ProductionRuntime) -> Result<i32, String> {
             .map_err(|reason| format!("PHLOW_PHLOWGARD_RECEIPT_KEY_FILE ({path}): {reason}"))?;
         server.set_receipt_issuer(issuer);
     }
-    match phlow_mcp::serve_stdio(server) {
+    // MCP Tasks extension (SEP-2663) operator-approval hold:
+    // armed only when the operator asks for it in the environment
+    // (`PHLOW_TASKS_REQUIRE_APPROVAL=1`/`true`). While armed, a
+    // task-mode `flow_run` is created `input_required` and runs
+    // only when the operator approves it through `tasks/update`
+    // — the A2A face's posture, carried to the task surface. With
+    // the variable unset the hold is disarmed; a malformed value
+    // is a startup error, never a silent default.
+    let require_task_approval = match std::env::var("PHLOW_TASKS_REQUIRE_APPROVAL") {
+        Ok(raw) => match raw.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" => true,
+            "0" | "false" | "" => false,
+            _ => {
+                return Err(format!(
+                    "PHLOW_TASKS_REQUIRE_APPROVAL: expected 1/0/true/false, got {raw:?}"
+                ));
+            }
+        },
+        Err(_) => false,
+    };
+    match phlow_mcp::serve_stdio_with_task_approval(server, require_task_approval) {
         Ok(()) => Ok(0),
         Err(error) => Err(error.to_string()),
     }

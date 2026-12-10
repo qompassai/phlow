@@ -23,15 +23,27 @@
 //! built against), plus `structuredContent`, `isError`, and
 //! `_meta` serverInfo; list/discover results carry the catalog's
 //! caching hints (`ttlMs`, `cacheScope: "public"`).
+//!
+//! The Tasks extension (SEP-2663, [`crate::tasks`]) is
+//! advertised in the server capabilities. A client that declares
+//! it in its own capabilities gets the one task-capable tool
+//! (`flow_run`) as a durable task: the call returns a
+//! `CreateTaskResult` and the run executes on a worker thread
+//! through the same domain dispatch; `tasks/get` polls it,
+//! `tasks/update` carries the operator's approval decision when
+//! the approval hold is armed, and `tasks/cancel` cancels
+//! cooperatively. A client that does not declare the extension
+//! keeps the synchronous behaviour exactly.
 
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 use rmcp::model::{
-    CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
-    DiscoverResult, ErrorCode, ErrorData, Implementation, ListToolsResult, MetaObject,
-    PaginatedRequestParams, ProtocolVersion, RequestMetaObject, ServerCapabilities,
-    ServerConfig as RmcpServerConfig,
+    CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams,
+    ContentBlock, CreateTaskResult, DiscoverResult, ErrorCode, ErrorData, GetTaskParams,
+    GetTaskResult, Implementation, ListToolsResult, MetaObject, PaginatedRequestParams,
+    ProtocolVersion, RequestMetaObject, ServerCapabilities, ServerConfig as RmcpServerConfig,
+    TaskPayload, UpdateTaskParams,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::async_rw::AsyncRwTransport;
@@ -43,7 +55,11 @@ use crate::protocol::{
     CACHE_SCOPE, CACHE_TTL_MS, INSTRUCTIONS, INTERNAL_ERROR, INVALID_PARAMS, META_SERVER_INFO,
     SERVER_NAME, SERVER_VERSION, rmcp_tools,
 };
+use crate::schema::validate_arguments;
 use crate::server::{CallOutcome, McpRuntime, McpServer};
+use crate::tasks::{
+    HeldCall, TASK_CAPABLE_TOOL, TASKS_MAX, TaskStore, TaskStoreFull, UpdateOutcome,
+};
 
 /// The rmcp handler over a shared domain server. The runtime
 /// must be `Send`: the SDK serves from spawned tasks, and the
@@ -51,12 +67,181 @@ use crate::server::{CallOutcome, McpRuntime, McpServer};
 /// sequential across them.
 pub struct PhlowHandler<R: McpRuntime + Send + 'static> {
     server: Arc<Mutex<McpServer<R>>>,
+    /// The Tasks extension's task store (SEP-2663): task records
+    /// live here, apart from the domain server's mutex, so
+    /// `tasks/get` never waits on a running dispatch.
+    tasks: Arc<TaskStore>,
+    /// Whether task-mode runs are held at the operator-approval
+    /// gate (`input_required`) until the operator decides through
+    /// `tasks/update`. An operator-side posture, set at serve
+    /// time; never client-controlled.
+    require_task_approval: bool,
 }
 
 impl<R: McpRuntime + Send + 'static> PhlowHandler<R> {
-    /// Wrap a built domain server for SDK serving.
+    /// Wrap a built domain server for SDK serving, with the
+    /// operator-approval hold on task-mode runs disarmed.
     pub fn new(server: Arc<Mutex<McpServer<R>>>) -> PhlowHandler<R> {
-        PhlowHandler { server }
+        PhlowHandler::with_task_approval(server, false)
+    }
+
+    /// Wrap a built domain server for SDK serving, with the
+    /// operator-approval hold on task-mode runs armed or not.
+    pub fn with_task_approval(
+        server: Arc<Mutex<McpServer<R>>>,
+        require_task_approval: bool,
+    ) -> PhlowHandler<R> {
+        PhlowHandler {
+            server,
+            tasks: Arc::new(TaskStore::new()),
+            require_task_approval,
+        }
+    }
+
+    /// Execute one released task call on a worker thread: the
+    /// ordinary domain dispatch under the server mutex (the
+    /// single-owner contract is unchanged — the mutex serializes
+    /// the worker against synchronous calls), with the outcome
+    /// landed in the task store as the task's terminal state.
+    fn spawn_task_worker(&self, task_id: String, call: HeldCall) {
+        let server = Arc::clone(&self.server);
+        let store = Arc::clone(&self.tasks);
+        std::thread::spawn(move || {
+            if !store.begin_execution(&task_id) {
+                return;
+            }
+            let outcome = {
+                let mut server = server
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                server.call_tool_with_passport(
+                    &call.name,
+                    &call.args,
+                    call.caller.as_deref(),
+                    call.passport.as_deref(),
+                    call.nonce.as_deref(),
+                )
+            };
+            store.finish(&task_id, outcome_to_task_payload(outcome));
+        });
+    }
+
+    /// The task-mode `tools/call`: create the task, then either
+    /// hold it at the operator-approval gate or release it to a
+    /// worker, and answer with the `CreateTaskResult` seed state.
+    ///
+    /// Refusal parity: the catalog and schema refusals the
+    /// synchronous dispatch produces are produced here first,
+    /// synchronously — a task is only created for a call that
+    /// would execute. (The worker's dispatch re-validates, as it
+    /// does for every call.)
+    fn call_tool_as_task(
+        &self,
+        name: String,
+        args: Value,
+        caller: Option<String>,
+        passport: Option<String>,
+        nonce: Option<String>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let Some(spec) = crate::protocol::tool_spec(&name) else {
+            return Err(refusal_error(
+                INVALID_PARAMS,
+                "Unknown Phlow tool".to_string(),
+            ));
+        };
+        if let Err(reason) = validate_arguments(&args, &spec.input_schema) {
+            return Err(refusal_error(INVALID_PARAMS, reason.to_string()));
+        }
+        let call = HeldCall {
+            name,
+            args,
+            caller,
+            passport,
+            nonce,
+        };
+        let task_text = call
+            .args
+            .get("task")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let held = self.require_task_approval.then(|| call.clone());
+        let task = match self.tasks.create(held, &task_text) {
+            Ok(task) => task,
+            Err(TaskStoreFull) => {
+                return Err(ErrorData::internal_error(
+                    format!(
+                        "phlow task store is full ({TASKS_MAX} records); \
+                         retry after a terminal task expires"
+                    ),
+                    None,
+                ));
+            }
+        };
+        if !self.require_task_approval {
+            self.spawn_task_worker(task.task_id.clone(), call);
+        }
+        Ok(CallToolResponse::Task(
+            CreateTaskResult::new(task).with_meta(server_info_meta()),
+        ))
+    }
+}
+
+/// Convert a domain outcome to the wire tool result: tool
+/// payloads become `CallToolResult`s (ASCII-escaped text +
+/// `structuredContent` + serverInfo `_meta`); dispatch refusals
+/// and non-JSON runtime payloads become protocol errors. This is
+/// the one conversion both the synchronous path and the task
+/// worker's terminal payload go through, so a task's completed
+/// result is the result the synchronous call would have returned.
+fn outcome_to_response(outcome: CallOutcome) -> Result<CallToolResult, ErrorData> {
+    match outcome {
+        CallOutcome::Refusal { code, message } => Err(refusal_error(code, message)),
+        CallOutcome::Result { result, is_error } => {
+            let text = match dumps(&result) {
+                Ok(text) => text,
+                Err(DumpsError::NonFiniteFloat) => {
+                    return Err(ErrorData::internal_error(
+                        "Runtime returned non-JSON data",
+                        None,
+                    ));
+                }
+            };
+            let mut call_result = if is_error {
+                CallToolResult::error(vec![ContentBlock::text(text)])
+            } else {
+                CallToolResult::success(vec![ContentBlock::text(text)])
+            };
+            call_result.structured_content = Some(result);
+            call_result.meta = Some(server_info_meta());
+            Ok(call_result)
+        }
+    }
+}
+
+/// Convert a finished task call's outcome to its terminal task
+/// payload: an executed call completes with its wire result
+/// inlined; a dispatch refusal (or a payload that cannot be
+/// carried) fails the task with that JSON-RPC error — the
+/// extension's rule that terminal `failed` carries the error
+/// that caused it.
+fn outcome_to_task_payload(outcome: CallOutcome) -> TaskPayload {
+    match outcome_to_response(outcome) {
+        Ok(result) => {
+            let value = serde_json::to_value(&result).expect("a CallToolResult serializes");
+            match value {
+                Value::Object(object) => TaskPayload::Completed { result: object },
+                _ => TaskPayload::Failed {
+                    error: crate::tasks::error_object(
+                        INTERNAL_ERROR,
+                        "Runtime returned a non-object result",
+                    ),
+                },
+            }
+        }
+        Err(error) => TaskPayload::Failed {
+            error: crate::tasks::error_object(error.code.0, &error.message),
+        },
     }
 }
 
@@ -119,7 +304,11 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
         // is the offer, the client's per-request capabilities are
         // the negotiation, and an unconfigured server offers
         // nothing (see crate::receipt). (The SDK's typestate
-        // builder takes extensions before tools.)
+        // builder takes extensions before tools.) The Tasks
+        // extension (SEP-2663) is declared on both arms: it lives
+        // in the capabilities' extensions map, `server/discover`
+        // advertises it to every client, and only clients that
+        // declare it back ever receive a task.
         let receipts_offered = {
             let server = self
                 .server
@@ -131,9 +320,13 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
             ServerCapabilities::builder()
                 .enable_extensions_with(crate::receipt::advertised_extensions())
                 .enable_tools()
+                .enable_tasks()
                 .build()
         } else {
-            ServerCapabilities::builder().enable_tools().build()
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_tasks()
+                .build()
         };
         RmcpServerConfig::new(capabilities)
             .with_server_info(Implementation::new(SERVER_NAME, SERVER_VERSION))
@@ -175,6 +368,12 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
     /// text (json_ascii bytes, GAP-3 (i)) + `structuredContent`.
     /// Dispatch refusals (unknown tool, schema-invalid arguments)
     /// stay protocol errors with their original codes/messages.
+    ///
+    /// The one branch: a client that negotiated the Tasks
+    /// extension calling the task-capable tool gets a task
+    /// ([`PhlowHandler::call_tool_as_task`]). Every other call —
+    /// every tool, from every client that did not negotiate —
+    /// takes the synchronous path below, unchanged.
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
@@ -188,6 +387,19 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
         let passport = meta_string(&context.meta, crate::passport::META_PASSPORT);
         let nonce = meta_string(&context.meta, crate::passport::META_PASSPORT_NONCE);
         let receipts_negotiated = crate::receipt::negotiated(&context.meta);
+        let tasks_negotiated = context
+            .meta
+            .client_capabilities()
+            .is_some_and(|caps| caps.supports_tasks());
+        if tasks_negotiated && request.name == TASK_CAPABLE_TOOL {
+            return self.call_tool_as_task(
+                request.name.into_owned(),
+                args,
+                caller,
+                passport,
+                nonce,
+            );
+        }
         let (outcome, receipt) = {
             let mut server = self
                 .server
@@ -244,6 +456,61 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
                 Ok(CallToolResponse::Complete(call_result))
             }
         }
+    }
+
+    /// SEP-2663 `tasks/get`: the task's current state, with
+    /// terminal states carrying the run's result or error.
+    /// Unknown (or TTL-swept) ids are invalid-params refusals.
+    async fn get_task(
+        &self,
+        request: GetTaskParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetTaskResult, ErrorData> {
+        match self.tasks.snapshot(&request.task_id) {
+            Some(detailed) => {
+                let mut result = GetTaskResult::new(detailed);
+                result.meta = Some(server_info_meta());
+                Ok(result)
+            }
+            None => Err(ErrorData::invalid_params(
+                format!("unknown task: {}", request.task_id),
+                None,
+            )),
+        }
+    }
+
+    /// SEP-2663 `tasks/update`: the operator's decision for a
+    /// held task. Approval releases the held call to a worker;
+    /// denial fails the task in the store. The state change is
+    /// observed via `tasks/get`; the acknowledgement is empty.
+    async fn update_task(
+        &self,
+        request: UpdateTaskParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        match self
+            .tasks
+            .update(&request.task_id, &request.input_responses)
+        {
+            Ok(UpdateOutcome::Released(call)) => {
+                self.spawn_task_worker(request.task_id.clone(), call);
+                Ok(())
+            }
+            Ok(UpdateOutcome::Denied) => Ok(()),
+            Err(message) => Err(ErrorData::invalid_params(message, None)),
+        }
+    }
+
+    /// SEP-2663 `tasks/cancel`: cooperative cancellation (see
+    /// [`crate::tasks::TaskStore::cancel`]).
+    async fn cancel_task(
+        &self,
+        request: CancelTaskParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        self.tasks
+            .cancel(&request.task_id)
+            .map_err(|message| ErrorData::invalid_params(message, None))
     }
 }
 
@@ -318,8 +585,28 @@ async fn serve_modern<R: McpRuntime + Send + 'static>(
 /// runtime is closed exactly once when serving ends, on every
 /// exit path, mirroring the hand-rolled `serve`'s `finally`.
 pub fn serve_stdio<R: McpRuntime + Send + 'static>(server: McpServer<R>) -> std::io::Result<()> {
+    serve_stdio_impl(server, false)
+}
+
+/// [`serve_stdio`], with the Tasks extension's operator-approval
+/// hold armed: task-mode `flow_run` calls are created
+/// `input_required` and only execute when the operator approves
+/// them through `tasks/update` (see [`crate::tasks`]). Arming
+/// the hold is an operator-side act; the CLI wires it from the
+/// environment, never from client input.
+pub fn serve_stdio_with_task_approval<R: McpRuntime + Send + 'static>(
+    server: McpServer<R>,
+    require_task_approval: bool,
+) -> std::io::Result<()> {
+    serve_stdio_impl(server, require_task_approval)
+}
+
+fn serve_stdio_impl<R: McpRuntime + Send + 'static>(
+    server: McpServer<R>,
+    require_task_approval: bool,
+) -> std::io::Result<()> {
     let shared = Arc::new(Mutex::new(server));
-    let handler = PhlowHandler::new(Arc::clone(&shared));
+    let handler = PhlowHandler::with_task_approval(Arc::clone(&shared), require_task_approval);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -378,6 +665,18 @@ mod tests {
             .expect("signer configured: advertised");
         let settings = &extensions[EXTENSION_ID];
         assert_eq!(settings["revision"], crate::receipt::EXTENSION_REVISION);
+    }
+
+    #[test]
+    fn server_capabilities_advertise_the_tasks_extension() {
+        // SEP-2663: discover/get_info carries the extension in
+        // the capabilities' extensions map, beside tools.
+        let handler = PhlowHandler::new(Arc::new(Mutex::new(McpServer::new(
+            crate::server::FakeRuntime::ok(),
+        ))));
+        let info = handler.get_info();
+        assert!(info.capabilities.tools.is_some());
+        assert!(info.capabilities.supports_tasks());
     }
 
     #[test]
