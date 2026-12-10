@@ -42,6 +42,7 @@
 pub mod error;
 pub mod event;
 pub mod gate;
+pub mod interceptor;
 pub mod label;
 pub mod policy;
 pub mod snapshot;
@@ -51,6 +52,12 @@ pub mod trajectory;
 pub use error::FlowError;
 pub use event::{Event, JoinSpec, ProposedAction};
 pub use gate::{Decision, RemedyOption, RemedyPlan, action_digest, apply_sanitizer, decide};
+pub use interceptor::{
+    GATE_INTERCEPTOR_NAME, INTERCEPTORS_EXTENSION_ID, InterceptorDescriptor, InterceptorKind,
+    InterceptorMode, MESSAGE_EVENT, MutationResult, Phase, SHADOWED_SPEC_REVISION, Severity,
+    Suggestion, TOOLS_CALL_EVENT, ValidationMessage, ValidationResult, gate_descriptor,
+    interceptors_list, mutation_result, sanitizer_descriptor, validation_result,
+};
 pub use label::{Label, LabelDelta, LabelSnapshot, ReaderSet};
 pub use policy::Policy;
 pub use snapshot::{
