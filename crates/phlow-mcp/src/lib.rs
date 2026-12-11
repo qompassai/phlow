@@ -9,7 +9,10 @@
 //!   every message, so malformed input fails in the guard, never
 //!   inside a handler. The Tasks extension (SEP-2663) lives in
 //!   [`tasks`]: advertised to every client, effective only for
-//!   clients that declare it back.
+//!   clients that declare it back. The task-progress
+//!   convention ([`progress`], `ai.qompass/task-progress`)
+//!   rides on that surface the same way: advertised beside it,
+//!   effective only for clients that negotiate it.
 //! * **Client** — [`McpClient`] spawns a configured MCP server
 //!   over stdio and calls its tools, likewise modern-only, on
 //!   rmcp's client. With a responder installed it also answers
@@ -32,6 +35,7 @@ pub mod handler;
 pub mod hybrid;
 pub mod json_ascii;
 pub mod passport;
+pub mod progress;
 pub mod protocol;
 pub mod receipt;
 pub mod schema;
