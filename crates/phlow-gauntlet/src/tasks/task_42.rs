@@ -362,6 +362,16 @@ fn case_no_integrity_tokens_in_sources() -> Result<CaseReport, DriverError> {
 /// runtime outcome row (phlow-runtime/src/runtime.rs, PH-1) is the
 /// same class: one append-only outcome record per run, no linking,
 /// no sealing, no verifier.
+/// The SRGuard excision log (phlow-agent/src/solpi: the
+/// `context_excise` record format, the compression store's
+/// `excise` operation in context_compress.rs, and the module
+/// doc that names it) is the same class: each excision yields
+/// one record in the canonical `excision-log/1` line format,
+/// appended to the excision log and carried in the receipt;
+/// every record carries a content sha256 over its own excised
+/// span — a digest binding the record to its span, not to
+/// its neighbours: no entry linking, no sealing key, no
+/// verifier (Owner classification, 2026-12-11).
 fn case_grow_only_stores_lack_verification() -> Result<CaseReport, DriverError> {
     const CASE: &str = "grow_only_stores_lack_verification";
     let mut evidence = Vec::new();
@@ -399,6 +409,15 @@ fn case_grow_only_stores_lack_verification() -> Result<CaseReport, DriverError> 
         if hit.contains("crates/phlow-self-improve/") {
             evidence.push(format!(
                 "classified (phlow-self-improve append-only bloch stores — the PH programme's capture/escape/lesson/outcome rows are only ever appended, never rewritten; no entry linking, no sealing, no verifier): {hit}"
+            ));
+            continue;
+        }
+        if hit.contains("crates/phlow-agent/src/solpi/mod.rs")
+            || hit.contains("crates/phlow-agent/src/solpi/context_excise.rs")
+            || hit.contains("crates/phlow-agent/src/solpi/context_compress.rs")
+        {
+            evidence.push(format!(
+                "classified (SRGuard excision log — one canonical excision-log/1 record per excision, appended only; each record's content sha256 binds it to its own excised span, not to neighbouring records; no entry linking, no sealing key, no verifier; Owner classification 2026-12-11): {hit}"
             ));
             continue;
         }
@@ -590,7 +609,7 @@ struct TaskFailure {
 fn run_inner(_ctx: &Ctx) -> Result<Vec<String>, TaskFailure> {
     let mut evidence = vec![
         "recon: integrity-mechanism vocabulary scan over every crates/*/src — zero hits in the runtime/approval path (entry linking, sealing keys, tamper-evidence journaling all absent there); the only hits are the sanctioned experimental exception (the phlow-autoresearch ledger, Matt's 2026-10-08 ruling)".to_string(),
-        "recon: the grow-only structures that exist in the runtime are not the seam — ConsumedApprovals (phlow-experiment/src/promotion.rs) is replay protection with expiring entries; FusionReceipt.log (phlow-tools/src/solpi/action_fusion.rs) is an in-memory Vec<String>; ApprovalQueue.records (phlow-approval/src/queue.rs) is a bounded in-memory Vec<Record>; the phlowgard trajectory log is an in-memory append-only event list whose digests bind single-use approvals, not log entries; the phlow-self-improve stores are append-only bloch rows (capture/escape/lesson/outcome) and the PH-1 outcome row in phlow-runtime is one append-only record per run — neither links or seals entries".to_string(),
+        "recon: the grow-only structures that exist in the runtime are not the seam — ConsumedApprovals (phlow-experiment/src/promotion.rs) is replay protection with expiring entries; FusionReceipt.log (phlow-tools/src/solpi/action_fusion.rs) is an in-memory Vec<String>; ApprovalQueue.records (phlow-approval/src/queue.rs) is a bounded in-memory Vec<Record>; the phlowgard trajectory log is an in-memory append-only event list whose digests bind single-use approvals, not log entries; the phlow-self-improve stores are append-only bloch rows (capture/escape/lesson/outcome) and the PH-1 outcome row in phlow-runtime is one append-only record per run; the SRGuard excision log in phlow-agent's solpi module appends one canonical record per excision, its per-record content sha256 binding the record to its own span only — none of them links or seals entries".to_string(),
     ];
     for case in CASES {
         let report = run_case(case).map_err(|e| TaskFailure {
