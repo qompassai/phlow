@@ -34,23 +34,36 @@
 //! the approval hold is armed, and `tasks/cancel` cancels
 //! cooperatively. A client that does not declare the extension
 //! keeps the synchronous behaviour exactly.
+//!
+//! The task-progress convention ([`crate::progress`],
+//! `ai.qompass/task-progress` rev `"1"`) rides on the Tasks
+//! surface: advertised beside it in `get_info`, negotiated per
+//! request from the client's capabilities, carried live in the
+//! `_meta` of `notifications/tasks` for sessions that
+//! negotiated it and as the floor in the `_meta` of every
+//! negotiated `tasks/get`. Sessions that do not negotiate it
+//! observe byte-identical behaviour: no payload anywhere.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams,
     ContentBlock, CreateTaskResult, DiscoverResult, ErrorCode, ErrorData, GetTaskParams,
-    GetTaskResult, Implementation, ListToolsResult, MetaObject, PaginatedRequestParams,
-    ProtocolVersion, RequestMetaObject, ServerCapabilities, ServerConfig as RmcpServerConfig,
-    TaskPayload, UpdateTaskParams,
+    GetTaskResult, Implementation, ListToolsResult, MetaObject, NotificationMetaObject,
+    PaginatedRequestParams, ProtocolVersion, RequestMetaObject, ServerCapabilities,
+    ServerConfig as RmcpServerConfig, ServerNotification, TaskPayload, TaskStatus,
+    TaskStatusNotification, TaskStatusNotificationParams, UpdateTaskParams,
 };
-use rmcp::service::RequestContext;
+use rmcp::service::{Peer, RequestContext};
 use rmcp::transport::async_rw::AsyncRwTransport;
 use rmcp::{RoleServer, ServerHandler, ServiceExt};
 use serde_json::Value;
 
 use crate::json_ascii::{DumpsError, dumps};
+use crate::progress::{ClientProgressSettings, EventDraft};
 use crate::protocol::{
     CACHE_SCOPE, CACHE_TTL_MS, INSTRUCTIONS, INTERNAL_ERROR, INVALID_PARAMS, META_SERVER_INFO,
     SERVER_NAME, SERVER_VERSION, rmcp_tools,
@@ -86,6 +99,34 @@ pub struct PhlowHandler<R: McpRuntime + Send + 'static> {
     /// across the whole runtime run, so a locking `get_info`
     /// deadlocks `tasks/get` polling against an in-flight run.
     receipts_offered: bool,
+    /// Live progress delivery (`crate::progress`): one session
+    /// per task that negotiated the extension at creation, keyed
+    /// by task id. This map is the handler's own state, apart
+    /// from both the domain mutex and the task store: flushing
+    /// takes this lock and then the store's, in that order only,
+    /// and `get_info` never touches it (the deadlock lesson
+    /// above applies to every lock, not just the domain one).
+    progress_live: Arc<Mutex<HashMap<String, LiveProgress>>>,
+}
+
+/// One task's live-progress session: where to send
+/// `notifications/tasks`, what the client asked for, and how
+/// far delivery has got. The runtime handle is the serve
+/// loop's, captured at creation so worker threads (which run
+/// outside the async runtime) can hand sends back to it.
+struct LiveProgress {
+    /// The creating session's peer.
+    peer: Peer<RoleServer>,
+    /// The client's negotiated settings (kind filter, floor).
+    settings: ClientProgressSettings,
+    /// The serve runtime's handle, for worker-thread sends.
+    handle: tokio::runtime::Handle,
+    /// Highest progress sequence offered to this session.
+    sent_seq: u64,
+    /// The task status the session last saw in a notification.
+    last_status: TaskStatus,
+    /// When the session last got a notification (`None`: never).
+    last_sent_at: Option<Instant>,
 }
 
 impl<R: McpRuntime + Send + 'static> PhlowHandler<R> {
@@ -112,6 +153,7 @@ impl<R: McpRuntime + Send + 'static> PhlowHandler<R> {
             tasks: Arc::new(TaskStore::new()),
             require_task_approval,
             receipts_offered,
+            progress_live: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -123,10 +165,21 @@ impl<R: McpRuntime + Send + 'static> PhlowHandler<R> {
     fn spawn_task_worker(&self, task_id: String, call: HeldCall) {
         let server = Arc::clone(&self.server);
         let store = Arc::clone(&self.tasks);
+        let live = Arc::clone(&self.progress_live);
         std::thread::spawn(move || {
             if !store.begin_execution(&task_id) {
+                // The task reached a terminal state without
+                // executing (a pre-dispatch cancel, the working
+                // deadline): the transition still flushes live.
+                flush_progress_live(&store, &live, &task_id);
                 return;
             }
+            // The one progress event the worker itself owns:
+            // the run has begun executing. (The run's finer
+            // phases live inside the runtime, which exposes no
+            // progress hook in this revision of the convention.)
+            store.emit_progress(&task_id, EventDraft::phase("run", None, None));
+            flush_progress_live(&store, &live, &task_id);
             let outcome = {
                 let mut server = server
                     .lock()
@@ -140,6 +193,7 @@ impl<R: McpRuntime + Send + 'static> PhlowHandler<R> {
                 )
             };
             store.finish(&task_id, outcome_to_task_payload(outcome));
+            flush_progress_live(&store, &live, &task_id);
         });
     }
 
@@ -159,6 +213,7 @@ impl<R: McpRuntime + Send + 'static> PhlowHandler<R> {
         caller: Option<String>,
         passport: Option<String>,
         nonce: Option<String>,
+        progress: Option<(ClientProgressSettings, Peer<RoleServer>)>,
     ) -> Result<CallToolResponse, ErrorData> {
         let Some(spec) = crate::protocol::tool_spec(&name) else {
             return Err(refusal_error(
@@ -195,6 +250,20 @@ impl<R: McpRuntime + Send + 'static> PhlowHandler<R> {
                 ));
             }
         };
+        if let Some((settings, peer)) = progress {
+            let session = LiveProgress {
+                peer,
+                settings,
+                handle: tokio::runtime::Handle::current(),
+                sent_seq: 0,
+                last_status: task.status,
+                last_sent_at: None,
+            };
+            self.progress_live
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(task.task_id.clone(), session);
+        }
         if !self.require_task_approval {
             self.spawn_task_worker(task.task_id.clone(), call);
         }
@@ -202,6 +271,82 @@ impl<R: McpRuntime + Send + 'static> PhlowHandler<R> {
             CreateTaskResult::new(task).with_meta(server_info_meta()),
         ))
     }
+}
+
+/// Offer a task's current state to its live-progress session,
+/// if it has one (`crate::progress`): a `notifications/tasks`
+/// whose `_meta` carries the progress delta since the
+/// session's previous notification (possibly empty, when the
+/// notification is a pure status transition). Delivery is
+/// coalesced to the session's negotiated floor — the server's
+/// own floor beneath it — except that a terminal transition
+/// always flushes: it is the live channel's last word on the
+/// task, and the session is dropped with it. Nothing here ever
+/// blocks a producer or a poller: composition happens under
+/// the live map's lock (held only for map and store reads,
+/// never across the domain mutex or an await), and the send
+/// itself is handed to the serve runtime as a fire-and-forget
+/// task — live delivery is an enhancement, never the record,
+/// and a failed send loses nothing the floor channel does not
+/// carry.
+fn flush_progress_live(
+    tasks: &Arc<TaskStore>,
+    live: &Arc<Mutex<HashMap<String, LiveProgress>>>,
+    task_id: &str,
+) {
+    let composed = {
+        let mut sessions = live.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(session) = sessions.get_mut(task_id) else {
+            return;
+        };
+        let Some(detailed) = tasks.snapshot(task_id) else {
+            // Unknown or TTL-swept: the session is over.
+            sessions.remove(task_id);
+            return;
+        };
+        let Some(delta) = tasks.progress_delta(task_id, session.sent_seq, &session.settings) else {
+            sessions.remove(task_id);
+            return;
+        };
+        let status = detailed.status();
+        if status == session.last_status && delta.included == 0 {
+            // Nothing to say. Still advance the cursors past
+            // kind-filtered events, so they are not rescanned
+            // on every flush.
+            session.sent_seq = delta.offered_seq;
+            tasks.mark_progress_live_sent(task_id, delta.offered_seq);
+            return;
+        }
+        let terminal = status.is_terminal();
+        let interval_elapsed = session.last_sent_at.is_none_or(|sent_at| {
+            sent_at.elapsed() >= Duration::from_millis(session.settings.live_interval_ms())
+        });
+        if !terminal && !interval_elapsed {
+            // Coalesced: the delta rides a later flush (or the
+            // floor channel, which is authoritative).
+            return;
+        }
+        let mut meta = NotificationMetaObject::new();
+        meta.0
+            .insert(crate::progress::EXTENSION_ID.to_owned(), delta.payload);
+        let params = TaskStatusNotificationParams::new(detailed).with_meta(meta);
+        let notification =
+            ServerNotification::TaskStatusNotification(TaskStatusNotification::new(params));
+        session.sent_seq = delta.offered_seq;
+        session.last_status = status;
+        session.last_sent_at = Some(Instant::now());
+        tasks.mark_progress_live_sent(task_id, delta.offered_seq);
+        let peer = session.peer.clone();
+        let handle = session.handle.clone();
+        if terminal {
+            sessions.remove(task_id);
+        }
+        (peer, handle, notification)
+    };
+    let (peer, handle, notification) = composed;
+    handle.spawn(async move {
+        let _ = peer.send_notification(notification).await;
+    });
 }
 
 /// Convert a domain outcome to the wire tool result: tool
@@ -320,24 +465,27 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
         // the operator configured a receipt signer: advertisement
         // is the offer, the client's per-request capabilities are
         // the negotiation, and an unconfigured server offers
-        // nothing (see crate::receipt). (The SDK's typestate
-        // builder takes extensions before tools.) The Tasks
-        // extension (SEP-2663) is declared on both arms: it lives
-        // in the capabilities' extensions map, `server/discover`
+        // nothing (see crate::receipt). The task-progress
+        // extension (crate::progress) is advertised on both arms,
+        // always beside the Tasks extension it rides on — never
+        // alone. (The SDK's typestate builder takes extensions
+        // before tools.) The Tasks extension (SEP-2663) lives in
+        // the capabilities' extensions map too: `server/discover`
         // advertises it to every client, and only clients that
-        // declare it back ever receive a task.
-        let capabilities = if self.receipts_offered {
-            ServerCapabilities::builder()
-                .enable_extensions_with(crate::receipt::advertised_extensions())
-                .enable_tools()
-                .enable_tasks()
-                .build()
-        } else {
-            ServerCapabilities::builder()
-                .enable_tools()
-                .enable_tasks()
-                .build()
-        };
+        // declare it back ever receive a task. This stays
+        // lock-free (the cached bool and compiled-in constants
+        // only): the SDK re-enters `get_info` per `tasks/*`
+        // dispatch, and a locking `get_info` deadlocks polling
+        // against an in-flight run.
+        let mut extensions = crate::progress::advertised_extensions();
+        if self.receipts_offered {
+            extensions.extend(crate::receipt::advertised_extensions());
+        }
+        let capabilities = ServerCapabilities::builder()
+            .enable_extensions_with(extensions)
+            .enable_tools()
+            .enable_tasks()
+            .build();
         RmcpServerConfig::new(capabilities)
             .with_server_info(Implementation::new(SERVER_NAME, SERVER_VERSION))
             .with_instructions(INSTRUCTIONS)
@@ -402,12 +550,20 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
             .client_capabilities()
             .is_some_and(|caps| caps.supports_tasks());
         if tasks_negotiated && request.name == TASK_CAPABLE_TOOL {
+            // The task-progress negotiation rides along: a
+            // client that declared the extension gets a live
+            // session for its task; any other client gets none,
+            // and its behaviour is byte-identical to plain
+            // SEP-2663.
+            let progress = crate::progress::negotiated(&context.meta)
+                .map(|settings| (settings, context.peer.clone()));
             return self.call_tool_as_task(
                 request.name.into_owned(),
                 args,
                 caller,
                 passport,
                 nonce,
+                progress,
             );
         }
         let (outcome, receipt) = {
@@ -474,12 +630,24 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
     async fn get_task(
         &self,
         request: GetTaskParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<GetTaskResult, ErrorData> {
         match self.tasks.snapshot(&request.task_id) {
             Some(detailed) => {
                 let mut result = GetTaskResult::new(detailed);
-                result.meta = Some(server_info_meta());
+                let mut meta = server_info_meta();
+                // The task-progress floor channel: a client
+                // that negotiated the extension gets the task's
+                // full retained tail in the result `_meta`,
+                // beside the serverInfo every modern result
+                // carries. An unnegotiated `tasks/get` is
+                // byte-identical to plain SEP-2663.
+                if crate::progress::negotiated(&context.meta).is_some()
+                    && let Some(tail) = self.tasks.progress_tail(&request.task_id)
+                {
+                    meta.insert(crate::progress::EXTENSION_ID.to_owned(), tail);
+                }
+                result.meta = Some(meta);
                 Ok(result)
             }
             None => Err(ErrorData::invalid_params(
@@ -506,7 +674,12 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
                 self.spawn_task_worker(request.task_id.clone(), call);
                 Ok(())
             }
-            Ok(UpdateOutcome::Denied) => Ok(()),
+            Ok(UpdateOutcome::Denied) => {
+                // The denial is a terminal transition: it
+                // flushes to the task's live session.
+                flush_progress_live(&self.tasks, &self.progress_live, &request.task_id);
+                Ok(())
+            }
             Err(message) => Err(ErrorData::invalid_params(message, None)),
         }
     }
@@ -518,9 +691,17 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
         request: CancelTaskParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<(), ErrorData> {
-        self.tasks
+        let outcome = self
+            .tasks
             .cancel(&request.task_id)
-            .map_err(|message| ErrorData::invalid_params(message, None))
+            .map_err(|message| ErrorData::invalid_params(message, None));
+        if outcome.is_ok() {
+            // A held task's cancel is a terminal transition (a
+            // working task's is only a recorded request — its
+            // worker flushes when the outcome lands).
+            flush_progress_live(&self.tasks, &self.progress_live, &request.task_id);
+        }
+        outcome
     }
 }
 
@@ -693,6 +874,33 @@ mod tests {
         let info = handler.get_info();
         assert!(info.capabilities.tools.is_some());
         assert!(info.capabilities.supports_tasks());
+    }
+
+    #[test]
+    fn progress_extension_is_advertised_beside_tasks_with_its_bounds() {
+        // The convention's §2/§3: the identifier is advertised
+        // alongside Tasks — on the no-signer arm too — with the
+        // revision and the §5 bound values as its settings.
+        let handler = PhlowHandler::new(Arc::new(Mutex::new(McpServer::new(
+            crate::server::FakeRuntime::ok(),
+        ))));
+        let info = handler.get_info();
+        assert!(info.capabilities.supports_tasks());
+        let extensions = info.capabilities.extensions.expect("extensions advertised");
+        let settings = &extensions[crate::progress::EXTENSION_ID];
+        assert_eq!(settings["revision"], crate::progress::EXTENSION_REVISION);
+        assert_eq!(
+            settings["maxEventBytes"],
+            crate::progress::MAX_EVENT_BYTES as u64
+        );
+        assert_eq!(
+            settings["retainedEvents"],
+            crate::progress::RETAINED_EVENTS as u64
+        );
+        assert_eq!(
+            settings["retainedBytes"],
+            crate::progress::RETAINED_BYTES as u64
+        );
     }
 
     #[test]
