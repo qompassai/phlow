@@ -76,6 +76,16 @@ pub struct PhlowHandler<R: McpRuntime + Send + 'static> {
     /// `tasks/update`. An operator-side posture, set at serve
     /// time; never client-controlled.
     require_task_approval: bool,
+    /// Whether the decision-receipt extension is offered in
+    /// `get_info`: cached at construction, because the receipt
+    /// signer is operator configuration fixed before the handler
+    /// is built (every `set_receipt_issuer` call site precedes
+    /// construction) -- and because `get_info` must never take
+    /// the domain mutex: the SDK calls it to validate every
+    /// `tasks/*` dispatch, while a task worker holds that mutex
+    /// across the whole runtime run, so a locking `get_info`
+    /// deadlocks `tasks/get` polling against an in-flight run.
+    receipts_offered: bool,
 }
 
 impl<R: McpRuntime + Send + 'static> PhlowHandler<R> {
@@ -91,10 +101,17 @@ impl<R: McpRuntime + Send + 'static> PhlowHandler<R> {
         server: Arc<Mutex<McpServer<R>>>,
         require_task_approval: bool,
     ) -> PhlowHandler<R> {
+        let receipts_offered = {
+            let server = server
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            server.receipt_issuer().is_some()
+        };
         PhlowHandler {
             server,
             tasks: Arc::new(TaskStore::new()),
             require_task_approval,
+            receipts_offered,
         }
     }
 
@@ -309,14 +326,7 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
         // in the capabilities' extensions map, `server/discover`
         // advertises it to every client, and only clients that
         // declare it back ever receive a task.
-        let receipts_offered = {
-            let server = self
-                .server
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            server.receipt_issuer().is_some()
-        };
-        let capabilities = if receipts_offered {
+        let capabilities = if self.receipts_offered {
             ServerCapabilities::builder()
                 .enable_extensions_with(crate::receipt::advertised_extensions())
                 .enable_tools()
@@ -651,9 +661,15 @@ mod tests {
 
         let plain = PhlowHandler::new(Arc::new(Mutex::new(McpServer::new(FakeRuntime::default()))));
         let capabilities = plain.get_info().capabilities;
+        // The Tasks extension (SEP-2663) legitimately occupies
+        // the extensions map on every server; the invariant here
+        // is narrower -- the RECEIPT extension is offered only
+        // with a signer.
         assert!(
-            capabilities.extensions.is_none(),
-            "no signer configured: no extensions advertised"
+            capabilities
+                .extensions
+                .is_none_or(|extensions| !extensions.contains_key(EXTENSION_ID)),
+            "no signer configured: the receipt extension is not advertised"
         );
 
         let mut server = McpServer::new(FakeRuntime::default());
