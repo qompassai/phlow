@@ -372,6 +372,19 @@ fn case_no_integrity_tokens_in_sources() -> Result<CaseReport, DriverError> {
 /// span — a digest binding the record to its span, not to
 /// its neighbours: no entry linking, no sealing key, no
 /// verifier (Owner classification, 2026-12-11).
+/// The tool-prune session pruner (tool-prune/src/lib.rs and
+/// session.rs, wired into the runtime by
+/// phlow-runtime/src/pruning.rs) is the same class, and is
+/// not a store at all: its "append-only" vocabulary names the
+/// session's active tool set — an in-memory `Vec<bool>` fixed
+/// by the initial prune, after which the only mutations set
+/// flags true (escalation: a wrong-pruned tool and its
+/// retrieval neighbourhood join the active set; at the
+/// incident limit, the full catalog). Nothing is persisted;
+/// there are no records to link, no sealing key, no
+/// verifier. Its event stream is an in-memory observability
+/// `Vec` handed to the host's run report — metrics telemetry,
+/// not a journal (Owner classification, 2026-12-11).
 fn case_grow_only_stores_lack_verification() -> Result<CaseReport, DriverError> {
     const CASE: &str = "grow_only_stores_lack_verification";
     let mut evidence = Vec::new();
@@ -418,6 +431,15 @@ fn case_grow_only_stores_lack_verification() -> Result<CaseReport, DriverError> 
         {
             evidence.push(format!(
                 "classified (SRGuard excision log — one canonical excision-log/1 record per excision, appended only; each record's content sha256 binds it to its own excised span, not to neighbouring records; no entry linking, no sealing key, no verifier; Owner classification 2026-12-11): {hit}"
+            ));
+            continue;
+        }
+        if hit.contains("crates/tool-prune/src/lib.rs")
+            || hit.contains("crates/tool-prune/src/session.rs")
+            || hit.contains("crates/phlow-runtime/src/pruning.rs")
+        {
+            evidence.push(format!(
+                "classified (tool-prune session pruner — the append-only vocabulary names the in-session active tool set, fixed by the initial prune and afterwards grown only by escalation, flags only ever set true; in-memory only, nothing persisted; no records, no entry linking, no sealing key, no verifier; Owner classification 2026-12-11): {hit}"
             ));
             continue;
         }
@@ -609,7 +631,7 @@ struct TaskFailure {
 fn run_inner(_ctx: &Ctx) -> Result<Vec<String>, TaskFailure> {
     let mut evidence = vec![
         "recon: integrity-mechanism vocabulary scan over every crates/*/src — zero hits in the runtime/approval path (entry linking, sealing keys, tamper-evidence journaling all absent there); the only hits are the sanctioned experimental exception (the phlow-autoresearch ledger, Matt's 2026-10-08 ruling)".to_string(),
-        "recon: the grow-only structures that exist in the runtime are not the seam — ConsumedApprovals (phlow-experiment/src/promotion.rs) is replay protection with expiring entries; FusionReceipt.log (phlow-tools/src/solpi/action_fusion.rs) is an in-memory Vec<String>; ApprovalQueue.records (phlow-approval/src/queue.rs) is a bounded in-memory Vec<Record>; the phlowgard trajectory log is an in-memory append-only event list whose digests bind single-use approvals, not log entries; the phlow-self-improve stores are append-only bloch rows (capture/escape/lesson/outcome) and the PH-1 outcome row in phlow-runtime is one append-only record per run; the SRGuard excision log in phlow-agent's solpi module appends one canonical record per excision, its per-record content sha256 binding the record to its own span only — none of them links or seals entries".to_string(),
+        "recon: the grow-only structures that exist in the runtime are not the seam — ConsumedApprovals (phlow-experiment/src/promotion.rs) is replay protection with expiring entries; FusionReceipt.log (phlow-tools/src/solpi/action_fusion.rs) is an in-memory Vec<String>; ApprovalQueue.records (phlow-approval/src/queue.rs) is a bounded in-memory Vec<Record>; the phlowgard trajectory log is an in-memory append-only event list whose digests bind single-use approvals, not log entries; the phlow-self-improve stores are append-only bloch rows (capture/escape/lesson/outcome) and the PH-1 outcome row in phlow-runtime is one append-only record per run; the SRGuard excision log in phlow-agent's solpi module appends one canonical record per excision, its per-record content sha256 binding the record to its own span only; the tool-prune session pruner's active tool set is in-memory, fixed by the initial prune and afterwards grown only by escalation, nothing persisted — none of them links or seals entries".to_string(),
     ];
     for case in CASES {
         let report = run_case(case).map_err(|e| TaskFailure {

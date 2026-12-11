@@ -286,6 +286,19 @@ fn make_tracker(tool_calls_max: u64) -> Result<BudgetTracker, DriverError> {
 /// true counts, never a character estimate — classified 2026-11-27)
 /// — estimation vocabulary, but not plan-cost estimation. All
 /// classified UNRELATED, never counted as the seam.
+/// Tool-prune's hits are the same class (Owner classification,
+/// 2026-12-11): the estate token estimator (`est_tokens`,
+/// tool-prune/src/lib.rs, used by session.rs) is
+/// `ceil(chars / 4)` over a serialized tool catalog — it
+/// measures how many context tokens a catalog occupies in a
+/// turn's payload (full catalog vs the active slice; per-turn
+/// counterfactual accounting), the same estimator the CCR
+/// benefit study and gunsmith census use; and the retriever's
+/// inner-product estimate (retriever.rs) is the Tool-Prune
+/// paper's unbiased estimate of a query/tool inner product,
+/// used to score and rank tools for the prune. Neither
+/// estimates the cost of a plan — tool-prune has no plan
+/// and no budget; both classified UNRELATED.
 fn case_no_plan_cost_estimator() -> Result<CaseReport, DriverError> {
     const CASE: &str = "no_plan_cost_estimator";
     let root = workspace_root()?;
@@ -322,6 +335,24 @@ fn case_no_plan_cost_estimator() -> Result<CaseReport, DriverError> {
                  estimator (unbiased pass-rate estimation over sampled runs, \
                  Chen et al. 2021), not plan-cost estimation"
             ));
+        } else if hit.contains("crates/tool-prune/src/lib.rs")
+            || hit.contains("crates/tool-prune/src/session.rs")
+        {
+            evidence.push(format!(
+                "classified (UNRELATED): {hit} — tool-prune's estate token \
+                 estimator (est_tokens: ceil(chars / 4) over the serialized \
+                 catalog) measures the context-token size of a tool catalog \
+                 (full vs active slice, per-turn counterfactual accounting); \
+                 it sizes text, it does not estimate the cost of a plan \
+                 (Owner classification 2026-12-11)"
+            ));
+        } else if hit.contains("crates/tool-prune/src/retriever.rs") {
+            evidence.push(format!(
+                "classified (UNRELATED): {hit} — the retriever's unbiased \
+                 inner-product estimate (the Tool-Prune paper's eq. 5), a \
+                 similarity score used to rank tools for pruning, not a \
+                 plan-cost estimate (Owner classification 2026-12-11)"
+            ));
         } else {
             estimator_hits += 1;
             evidence.push(format!("UNCLASSIFIED estimation hit: {hit}"));
@@ -336,9 +367,10 @@ fn case_no_plan_cost_estimator() -> Result<CaseReport, DriverError> {
     }
     evidence.push(
         "no plan-cost estimator exists: the only estimation vocabulary in the workspace \
-         is KV-cache footprint sizing (phlow-inference, memory for one token) and \
-         trainlab's pass@k pass-rate estimator (statistics over finished runs) — \
-         neither estimates budget for a plan"
+         is KV-cache footprint sizing (phlow-inference, memory for one token), \
+         trainlab's pass@k pass-rate estimator (statistics over finished runs), and \
+         tool-prune's context-token estimator and inner-product estimate (catalog \
+         sizing and retrieval scoring) — none estimates budget for a plan"
             .to_string(),
     );
     Ok(CaseReport::pass(
@@ -498,7 +530,7 @@ struct TaskFailure {
 
 fn run_inner(_ctx: &Ctx) -> Result<Vec<String>, TaskFailure> {
     let mut evidence = vec![
-        "recon: the estimation vocabulary scan (estimate, estimator, estimated, over_budget, cost_model, pre_execution) finds no plan-cost estimator — the hits are footprint_estimate in phlow-inference/src/kv_policy.rs (KV-cache sizing for one token) and trainlab's pass@k pass-rate estimator, both classified UNRELATED".to_string(),
+        "recon: the estimation vocabulary scan (estimate, estimator, estimated, over_budget, cost_model, pre_execution) finds no plan-cost estimator — the hits are footprint_estimate in phlow-inference/src/kv_policy.rs (KV-cache sizing for one token), trainlab's pass@k pass-rate estimator, and tool-prune's context-token estimator and inner-product estimate (catalog sizing and retrieval scoring), all classified UNRELATED".to_string(),
         "recon: budget ENFORCEMENT is real — BudgetTracker (tool-call count, output-byte cap, absolute deadline; checked arithmetic, fails closed) and the Evaluator stage machine (Validate -> Prepare -> Execute -> Verify -> Review -> Promote) with no Estimate stage and no estimate() method".to_string(),
     ];
     for case in CASES {
