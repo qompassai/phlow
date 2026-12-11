@@ -5,6 +5,10 @@ All notable changes to phlow are documented here. Format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Fleet shape cure (2026-12-11): the agent card invocation now names the installed member `/opt/phlow/bin/phlow` (was `~/.local/bin/phlow`, in both the invocation block and `supportedInterfaces`). Card invocation only, per the cure programme scope; no code change.
+
 ### Changed
 
 - Rename (Owner ruling 2026-12-06): the authorization-gate crate

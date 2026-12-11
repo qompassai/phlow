@@ -19,7 +19,7 @@
             "args": [
               "serve"
             ],
-            "command": "~/.local/bin/phlow",
+            "command": "/opt/phlow/bin/phlow",
             "protocolEra": "2026-07-28",
             "transport": "stdio"
           },
@@ -81,7 +81,7 @@
     {
       "protocolBinding": "https://qompass.ai/extensions/mcp-interface/v1",
       "protocolVersion": "1.0",
-      "url": "~/.local/bin/phlow"
+      "url": "/opt/phlow/bin/phlow"
     }
   ],
   "version": "0.1.3"
