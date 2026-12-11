@@ -28,7 +28,10 @@ use sha2::{Digest, Sha256};
 
 use crate::error::FlowError;
 use crate::label::{Label, LabelDelta, LabelSnapshot, ReaderSet};
-use crate::{POLICY_STEPS_MAX, POLICY_TOOLS_MAX, READER_TOKENS_MAX, TOKEN_BYTES_MAX};
+use crate::{
+    POLICY_STEPS_MAX, POLICY_TOOLS_MAX, READER_TOKENS_MAX, TOKEN_BYTES_MAX, VERIFIER_FIELDS_MAX,
+    VERIFIERS_MAX,
+};
 
 /// Deepest audience-token expansion chain (group → group → …).
 pub const EXPANSION_DEPTH_MAX: usize = 8;
@@ -119,6 +122,152 @@ pub struct ToolContract {
     /// Selection tags for authorities/sanitizers.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Result verifiers evaluated over the returned content
+    /// before it is released (see [`crate::verify`]); empty
+    /// (the default) leaves the result unchecked, exactly the
+    /// pre-verification behaviour.
+    #[serde(default)]
+    pub verifies: Vec<ResultVerifier>,
+}
+
+/// A deterministic check over a tool's *returned content*,
+/// declared on its contract and evaluated before the result is
+/// released (see [`crate::verify`]). A verifier is a function of
+/// the content value alone — no clock, no ambient state, no
+/// model — so the same content under the same contract always
+/// produces the same verdict. A contract declares zero or more;
+/// zero is the pre-verification behaviour.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum ResultVerifier {
+    /// The SHA-256 of the content's canonical JSON (see
+    /// [`crate::verify::content_digest`]) must equal the
+    /// declared digest: the tool must serve this exact content.
+    ContentDigest {
+        /// Expected digest, 64 lowercase hex characters.
+        sha256: String,
+    },
+    /// The integer at `count` must equal the length of the
+    /// array at `items`: a declared count reconciled against
+    /// the collection it counts (the census shape).
+    CountMatches {
+        /// Field holding the declared count.
+        count: String,
+        /// Field holding the counted array.
+        items: String,
+    },
+    /// Every named top-level field must be present with the
+    /// named JSON type.
+    Fields {
+        /// The required fields, in check order.
+        fields: Vec<FieldShape>,
+    },
+}
+
+/// One field of a [`ResultVerifier::Fields`] check.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FieldShape {
+    /// The field name in the result object.
+    pub name: String,
+    /// The JSON type the field's value must have.
+    #[serde(rename = "type")]
+    pub kind: FieldKind,
+}
+
+/// A JSON value type, for [`FieldShape`].
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum FieldKind {
+    /// A JSON string.
+    String,
+    /// A JSON boolean.
+    Bool,
+    /// A JSON number.
+    Number,
+    /// A JSON array.
+    Array,
+    /// A JSON object.
+    Object,
+    /// JSON null.
+    Null,
+}
+
+/// A JSON field name a verifier may name: non-empty, bounded,
+/// and free of whitespace and control characters (anything else
+/// is a policy-authoring bug the author hears about at load).
+fn check_field_name(name: &str, what: &str) -> Result<(), FlowError> {
+    if name.is_empty()
+        || name.len() > TOKEN_BYTES_MAX
+        || name.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(FlowError::Policy(format!(
+            "{what} names an unusable result field: {name:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Load-time validation of one contract's result verifiers:
+/// bounds, digest shape, distinct count/items fields, no
+/// duplicate shape fields. Evaluation itself is
+/// [`crate::verify::verify_result`].
+fn validate_verifiers(contract: &ToolContract) -> Result<(), FlowError> {
+    if contract.verifies.len() > VERIFIERS_MAX {
+        return Err(FlowError::Policy(format!(
+            "tool {} declares {} result verifiers; the bound is {VERIFIERS_MAX}",
+            contract.name,
+            contract.verifies.len()
+        )));
+    }
+    for verifier in &contract.verifies {
+        match verifier {
+            ResultVerifier::ContentDigest { sha256 } => {
+                let well_formed = sha256.len() == 64
+                    && sha256
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
+                if !well_formed {
+                    return Err(FlowError::Policy(format!(
+                        "tool {}: content-digest verifier needs a 64-character \
+                         lowercase hex digest, got {sha256:?}",
+                        contract.name
+                    )));
+                }
+            }
+            ResultVerifier::CountMatches { count, items } => {
+                check_field_name(count, &format!("tool {}", contract.name))?;
+                check_field_name(items, &format!("tool {}", contract.name))?;
+                if count == items {
+                    return Err(FlowError::Policy(format!(
+                        "tool {}: count-matches names the same field twice ({count})",
+                        contract.name
+                    )));
+                }
+            }
+            ResultVerifier::Fields { fields } => {
+                if fields.is_empty() || fields.len() > VERIFIER_FIELDS_MAX {
+                    return Err(FlowError::Policy(format!(
+                        "tool {}: fields verifier names {} fields; the bound is \
+                         1..={VERIFIER_FIELDS_MAX}",
+                        contract.name,
+                        fields.len()
+                    )));
+                }
+                let mut seen = BTreeSet::new();
+                for field in fields {
+                    check_field_name(&field.name, &format!("tool {}", contract.name))?;
+                    if !seen.insert(field.name.clone()) {
+                        return Err(FlowError::Policy(format!(
+                            "tool {}: fields verifier names {} twice",
+                            contract.name, field.name
+                        )));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A per-tool requirement on the provenance of the call's
@@ -499,6 +648,7 @@ impl Policy {
         // Expand everything once: unknown tokens and cycles surface
         // here, at load, not mid-flight.
         for contract in self.tools.values() {
+            validate_verifiers(contract)?;
             for delta in [&contract.delta, &contract.forwards].into_iter().flatten() {
                 self.resolve_delta(delta)?;
             }

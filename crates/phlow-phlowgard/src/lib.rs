@@ -42,6 +42,8 @@
 //! - [`READER_TOKENS_MAX`]: most tokens in one audience declaration.
 //! - [`POLICY_TOOLS_MAX`]: most tool contracts in one policy.
 //! - [`POLICY_STEPS_MAX`]: most step scopes in one policy.
+//! - [`VERIFIERS_MAX`]: most result verifiers on one contract.
+//! - [`VERIFIER_FIELDS_MAX`]: most fields in one `fields` verifier.
 //! - [`TOKEN_BYTES_MAX`]: longest accepted reader/group/token string.
 //! - [`MOUNTS_MAX`]: most mounts declared on one surface.
 //! - [`ALLOWLIST_MAX`]: most entries in one mount allowlist.
@@ -64,6 +66,7 @@ pub mod snapshot;
 pub mod surface;
 pub mod trajectory;
 pub mod triple_record;
+pub mod verify;
 
 pub use error::FlowError;
 pub use event::{Event, JoinSpec, ProposedAction};
@@ -75,7 +78,9 @@ pub use interceptor::{
     interceptors_list, mutation_result, sanitizer_descriptor, validation_result,
 };
 pub use label::{Label, LabelDelta, LabelSnapshot, ReaderSet};
-pub use policy::{ArgProvenanceReq, Policy, StepScope};
+pub use policy::{
+    ArgProvenanceReq, FieldKind, FieldShape, Policy, ResultVerifier, StepScope,
+};
 pub use provenance::{
     ArgValueProvenance, CorpusEntry, PROVENANCE_ATTENTION_MARK, ProvenanceMap, SourceKind,
     SourceMatch, ValueClass, attention_marks, compute_provenance, excision_candidates,
@@ -90,6 +95,7 @@ pub use surface::{
     SurfaceDecision, SurfaceObservation, SurfacePass, SurfaceReason, SurfaceSpec, check_surface,
 };
 pub use trajectory::Trajectory;
+pub use verify::{VerificationFailure, VerifiedRecordError, content_digest, verify_result};
 
 /// Most events in one trajectory log. A trajectory that needs more
 /// history than this is a new trajectory, not a longer log.
@@ -108,6 +114,14 @@ pub const POLICY_STEPS_MAX: usize = 64;
 
 /// Longest accepted reader id, group name, or token string, in bytes.
 pub const TOKEN_BYTES_MAX: usize = 128;
+
+/// Most result verifiers declared on one tool contract. A
+/// contract that needs more checks is censused in parts, not
+/// waved through.
+pub const VERIFIERS_MAX: usize = 16;
+
+/// Most fields named by one `fields` result verifier.
+pub const VERIFIER_FIELDS_MAX: usize = 32;
 
 /// Most bind mounts declared on one surface. A surface that needs
 /// more mounts than this is censused in parts, not waved through.

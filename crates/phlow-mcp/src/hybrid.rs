@@ -66,6 +66,7 @@ use std::sync::{Arc, Mutex};
 
 use phlow_phlowgard::provenance::{CorpusEntry, SourceKind};
 use phlow_phlowgard::triple_record::{ExecOutcome, TripleRecorder};
+use phlow_phlowgard::verify::VerifiedRecordError;
 use phlow_phlowgard::{
     Decision, Policy, ProposedAction, Trajectory, TrajectorySnapshot, seeded_trajectory,
     verify_snapshot,
@@ -73,7 +74,9 @@ use phlow_phlowgard::{
 use serde_json::Value;
 
 use crate::protocol::tool_specs;
-use crate::trajectory::{SessionCorpus, TRAJECTORIES_MAX, provenance_step, render_output};
+use crate::trajectory::{
+    RecordError, SessionCorpus, TRAJECTORIES_MAX, provenance_step, render_output,
+};
 
 /// Session key. The hybrid's one deliberate difference from
 /// option A: when a run/task binding exists, the trajectory is
@@ -426,9 +429,25 @@ impl HybridGate {
         tool: &str,
         digest: &str,
         output: &Value,
-    ) -> Result<(), String> {
-        self.record_result(caller, task, tool, digest)?;
+    ) -> Result<(), RecordError> {
         let key = key_for(caller, task);
+        {
+            let mut inner = self.lock();
+            let Some(session) = inner.sessions.get_mut(&key) else {
+                return Err(RecordError::Gate(
+                    "phlowgard: no session trajectory for a completed call".to_string(),
+                ));
+            };
+            match session.record_tool_result_with_content(tool, digest, output) {
+                Ok(_) => {}
+                Err(VerifiedRecordError::Failed(failure)) => {
+                    return Err(RecordError::Verification(failure));
+                }
+                Err(VerifiedRecordError::Flow(error)) => {
+                    return Err(RecordError::Gate(format!("phlowgard: {error}")));
+                }
+            }
+        }
         let mut inner = self.lock();
         if let Some(corpus) = inner.corpora.get_mut(&key) {
             // Best-effort bookkeeping, as in option A: an

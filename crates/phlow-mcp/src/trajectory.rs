@@ -112,6 +112,26 @@
 //! `note_user_turn`. Without such a producer, values tracing
 //! only to tool outputs classify response-supplied — which is
 //! the in-envelope injection surface this layer exists to catch.
+//!
+//! # Result verification
+//!
+//! Beside the label gate, this module runs phlowgard's
+//! deterministic result verification (see
+//! `phlow_phlowgard::verify`). A contract may declare
+//! verifiers over its tool's returned content;
+//! [`TrajectoryGate::record_result_with_output`] evaluates them
+//! at the record seam, before the result is released. A result
+//! that passes is recorded with the digest of the content
+//! actually returned. A result that fails is recorded as
+//! `ToolResultRejected` — no delta joins, no effects are
+//! recorded, no approval is consumed — the withheld content
+//! never enters the session corpus, and the caller refuses
+//! with the typed failure ([`verification_message`]) in the
+//! content's place. A contract that declares no verifiers
+//! behaves exactly as it did before this layer existed. The
+//! verifier is a release gate on results, never a second
+//! authorizer: `decide()` remains the sole authority over
+//! what may be attempted.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -122,6 +142,7 @@ use phlow_phlowgard::provenance::{
     attention_marks, compute_provenance, provenance_cleared,
 };
 use phlow_phlowgard::triple_record::{ExecOutcome, TripleRecorder, summarise_state};
+use phlow_phlowgard::verify::{VerificationFailure, VerifiedRecordError};
 use phlow_phlowgard::{ArgProvenanceReq, Decision, Event, Policy, ProposedAction, Trajectory};
 use serde_json::{Value, json};
 
@@ -278,6 +299,22 @@ pub(crate) fn state_summary(trajectory: &Trajectory, policy: &Policy) -> Value {
         .map(|folded| folded.effects.iter().cloned().collect())
         .unwrap_or_default();
     summarise_state(&snap, &effects, trajectory.events().len())
+}
+
+/// How recording a result at this gate can fail. The
+/// distinction is load-bearing for the caller: a `Gate` failure
+/// is the recording machinery (no session, a full log) and
+/// leaves the execution standing — the pre-verification
+/// behaviour — while a `Verification` failure is a verdict on
+/// the content, and the caller must withhold the content and
+/// refuse with the typed failure instead.
+#[derive(Debug)]
+pub enum RecordError {
+    /// The result's content failed the contract's declared
+    /// verification; withhold the content.
+    Verification(VerificationFailure),
+    /// The recording machinery failed.
+    Gate(String),
 }
 
 /// The trajectory gate: one phlowgard [`Policy`] and the live
@@ -633,6 +670,14 @@ impl TrajectoryGate {
     /// corpus declaration is bookkeeping) but is not noted, so
     /// values sourced from it classify unattributed rather than
     /// response-supplied — the conservative direction.
+    ///
+    /// The recording itself is verified (see the module docs):
+    /// the contract's declared result verifiers run over
+    /// `output` first, and a failure is a
+    /// [`RecordError::Verification`] — the result is recorded
+    /// as rejected, and the content is neither released nor
+    /// declared in the corpus. A machinery failure is a
+    /// [`RecordError::Gate`].
     pub fn record_result_with_output(
         &mut self,
         caller: &str,
@@ -640,12 +685,28 @@ impl TrajectoryGate {
         tool: &str,
         digest: &str,
         output: &Value,
-    ) -> Result<(), String> {
-        self.record_result(caller, task, tool, digest)?;
+    ) -> Result<(), RecordError> {
         let key = SessionKey {
             caller: caller.to_string(),
             task: task.map(str::to_string),
         };
+        let Some(session) = self.sessions.get_mut(&key) else {
+            return Err(RecordError::Gate(
+                "phlowgard: no session trajectory for a completed call".to_string(),
+            ));
+        };
+        match session
+            .trajectory
+            .record_tool_result_with_content(tool, digest, output)
+        {
+            Ok(_) => {}
+            Err(VerifiedRecordError::Failed(failure)) => {
+                return Err(RecordError::Verification(failure));
+            }
+            Err(VerifiedRecordError::Flow(error)) => {
+                return Err(RecordError::Gate(format!("phlowgard: {error}")));
+            }
+        }
         if let Some(session) = self.sessions.get_mut(&key) {
             // Best-effort by the contract above: the note's
             // refusal (bounds) is the designed outcome for an
@@ -658,6 +719,18 @@ impl TrajectoryGate {
         }
         Ok(())
     }
+}
+
+/// The refusal message for a result-verification failure, in
+/// the gate's plain words beside [`block_message`]: the tool,
+/// the check that failed, what it expected, what it received.
+/// The withheld content is never part of the message.
+pub fn verification_message(failure: &VerificationFailure) -> String {
+    format!(
+        "phlowgard: result verification failed for tool {}: {} check expected {}, \
+         received {}; the unverified result was withheld",
+        failure.tool, failure.check, failure.expected, failure.received
+    )
 }
 
 /// The refusal message for a `decide()` block: every failing

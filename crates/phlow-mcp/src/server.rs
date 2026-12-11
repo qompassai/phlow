@@ -531,7 +531,7 @@ impl<R: McpRuntime> McpServer<R> {
                 Err(reason) => return (CallOutcome::refusal(INVALID_PARAMS, reason), None),
             }
         }
-        let outcome = self.execute_tool(name, args_obj, caller);
+        let mut outcome = self.execute_tool(name, args_obj, caller);
         // A successful execution's payload, for the trajectory
         // gates' provenance corpus (SRGuard Tranche 1): the
         // result is declared as a tool output of the tool that
@@ -560,7 +560,8 @@ impl<R: McpRuntime> McpServer<R> {
         }
         if let Some((caller_name, task, digest)) = &allowed
             && let Some(result) = success_result
-            && let Err(reason) = if hybrid_allowed {
+        {
+            let recorded = if hybrid_allowed {
                 match &self.hybrid_gate {
                     Some(gate) => gate.record_result_with_output(
                         caller_name,
@@ -582,15 +583,32 @@ impl<R: McpRuntime> McpServer<R> {
                     ),
                     None => Ok(()),
                 }
+            };
+            match recorded {
+                Ok(()) => {}
+                Err(trajectory::RecordError::Verification(failure)) => {
+                    // The call executed, but its content failed
+                    // the contract's declared result
+                    // verification: the unverified content is
+                    // withheld, and the caller hears the typed
+                    // failure in its place. (A recording failure
+                    // is a different thing — see the Gate arm.)
+                    outcome = CallOutcome::refusal(
+                        INVALID_PARAMS,
+                        trajectory::verification_message(&failure),
+                    );
+                }
+                Err(trajectory::RecordError::Gate(reason)) => {
+                    // The call executed; its result could not be
+                    // recorded (the log filled at the boundary).
+                    // The trajectory is full, so every later
+                    // proposal fails closed — surface the fact on
+                    // stderr, where this crate's diagnostics
+                    // live, rather than rewriting a completed
+                    // call into a refusal after the fact.
+                    eprintln!("phlow-mcp: {reason}");
+                }
             }
-        {
-            // The call executed; its result could not be
-            // recorded (the log filled at the boundary). The
-            // trajectory is full, so every later proposal fails
-            // closed — surface the fact on stderr, where this
-            // crate's diagnostics live, rather than rewriting a
-            // completed call into a refusal after the fact.
-            eprintln!("phlow-mcp: {reason}");
         }
         (outcome, receipt)
     }

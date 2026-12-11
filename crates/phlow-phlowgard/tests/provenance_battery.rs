@@ -326,6 +326,7 @@ fn forged_spent_and_mis_scoped_approvals_do_not_clear() {
             digest: digest.clone(),
             delta: Default::default(),
             effects: Vec::new(),
+            content_digest: None,
         },
     ];
     assert!(!provenance_cleared(&policy, &log, contract, &digest));

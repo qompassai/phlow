@@ -25,6 +25,7 @@ use crate::event::{Event, JoinSpec, ProposedAction};
 use crate::gate::{Decision, action_digest, decide};
 use crate::label::{Label, LabelSnapshot};
 use crate::policy::Policy;
+use crate::verify::{VerifiedRecordError, verify_result};
 
 /// The result of folding a log: the current label and the set of
 /// effects recorded so far.
@@ -426,6 +427,70 @@ impl Trajectory {
             digest: digest.to_string(),
             delta,
             effects,
+            content_digest: None,
         })
+    }
+
+    /// Record a tool result whose content this path has seen:
+    /// the contract's declared result verifiers (see
+    /// [`crate::verify`]) are evaluated over the content first.
+    ///
+    /// On success the result is recorded exactly as
+    /// [`Trajectory::record_tool_result`] records it, plus the
+    /// digest of the content actually returned, and that digest
+    /// is returned. On verification failure an
+    /// [`Event::ToolResultRejected`] is recorded instead — no
+    /// delta joins, no effects are recorded, no approval is
+    /// consumed — and the typed failure is returned; the caller
+    /// withholds the content. A failure to record the rejection
+    /// itself (a full log) does not change the verdict: the
+    /// failure is returned either way, because releasing the
+    /// content is the one outcome this path exists to prevent,
+    /// and a full log refuses every later proposal regardless.
+    ///
+    /// # Errors
+    ///
+    /// [`VerifiedRecordError::Flow`] wrapping
+    /// [`FlowError::UnknownName`] if the tool has no contract,
+    /// or [`FlowError::LogFull`] past the bound;
+    /// [`VerifiedRecordError::Failed`] on a verifier failure.
+    pub fn record_tool_result_with_content(
+        &mut self,
+        tool: &str,
+        digest: &str,
+        content: &serde_json::Value,
+    ) -> Result<String, VerifiedRecordError> {
+        let contract = self
+            .policy
+            .tool(tool)
+            .ok_or_else(|| FlowError::UnknownName(tool.to_string()))?;
+        let verdict = verify_result(contract, content);
+        let delta = contract.delta.clone().unwrap_or_default();
+        let effects = contract.effects.clone();
+        match verdict {
+            Ok(content_digest) => {
+                self.record(Event::ToolResult {
+                    tool: tool.to_string(),
+                    digest: digest.to_string(),
+                    delta,
+                    effects,
+                    content_digest: Some(content_digest.clone()),
+                })?;
+                Ok(content_digest)
+            }
+            Err(failure) => {
+                let _ = self.record(Event::ToolResultRejected {
+                    tool: tool.to_string(),
+                    digest: digest.to_string(),
+                    content_digest: failure.content_digest.clone(),
+                    check: failure.check.clone(),
+                    detail: format!(
+                        "expected {}; received {}",
+                        failure.expected, failure.received
+                    ),
+                });
+                Err(VerifiedRecordError::Failed(failure))
+            }
+        }
     }
 }

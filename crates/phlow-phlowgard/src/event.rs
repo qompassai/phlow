@@ -96,6 +96,32 @@ pub enum Event {
         delta: LabelDelta,
         /// Effects recorded by this result.
         effects: Vec<String>,
+        /// Digest of the result content actually returned, when
+        /// the recording path saw the content (see
+        /// [`crate::verify`]); `None` for content-less
+        /// recordings, whose results the trajectory attests only
+        /// by the contract's declaration.
+        #[serde(default)]
+        content_digest: Option<String>,
+    },
+    /// A tool returned, but its content failed the contract's
+    /// declared result verification (see [`crate::verify`]): the
+    /// content was withheld, nothing was joined, no effects were
+    /// recorded, and no approval was consumed — only a
+    /// `ToolResult` spends an approval. Label-neutral by
+    /// construction: the fold ignores this kind.
+    ToolResultRejected {
+        /// Tool name.
+        tool: String,
+        /// Digest of the action that produced the result.
+        digest: String,
+        /// Digest of the withheld content.
+        content_digest: String,
+        /// The verifier kind token that failed.
+        check: String,
+        /// What the check expected vs. what it received, in
+        /// plain words.
+        detail: String,
     },
     /// A capability effect was recorded outside a tool result.
     EffectRecorded {
