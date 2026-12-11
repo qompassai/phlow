@@ -432,7 +432,7 @@ impl TrajectoryGate {
             tool: tool.to_string(),
             args: args.clone(),
         };
-        let digest = self.session(&key)?.decision_inputs_digest(&action);
+        let digest = self.session(&key)?.trajectory.decision_inputs_digest(&action);
         Ok(crate::receipt::inputs_hash(&digest, caller))
     }
 
