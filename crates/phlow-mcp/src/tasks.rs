@@ -47,6 +47,16 @@
 //! bounded store. A held (`input_required`) task is exempt: it
 //! waits on a named human decision, and the operator's remedy
 //! for an abandoned hold is `tasks/cancel`.
+//!
+//! Each record also carries a progress ring
+//! ([`crate::progress`]): the `ai.qompass/task-progress`
+//! convention's retained tail for the task, bounded by the
+//! convention's own caps and swept with the record. Emission
+//! is accepted only while the task is `working` — a held task
+//! has emitted no run progress (the run has not started) and a
+//! terminal task's tail is read-only — and emission never
+//! touches the working-deadline accounting: progress is not
+//! liveness.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -58,6 +68,8 @@ use rmcp::model::{
     InputRequests, InputResponses, JsonObject, Task, TaskPayload, TaskStatus,
 };
 use serde_json::{Map, Value};
+
+use crate::progress::{ClientProgressSettings, EventDraft, ProgressDelta, ProgressRing};
 
 /// The one task-capable tool: the bounded planner/coder/reviewer
 /// run, the only catalog tool whose runtime is genuinely long or
@@ -165,6 +177,10 @@ struct TaskRecord {
     /// from the hold); `None` in every other state. The working
     /// deadline is measured from here.
     working_since: Option<Instant>,
+    /// The task-progress convention's retained tail for this
+    /// task (`crate::progress`): bounded by the convention's
+    /// caps, swept with the record.
+    progress: ProgressRing,
 }
 
 impl TaskRecord {
@@ -316,6 +332,7 @@ impl TaskStore {
             held,
             cancel_requested: false,
             working_since,
+            progress: ProgressRing::new(),
         };
         let task = record.wire_task(&id);
         inner.records.insert(id, record);
@@ -337,6 +354,73 @@ impl TaskStore {
             .records
             .get(id)
             .map(|record| DetailedTask::new(record.wire_task(id), record.payload.clone()))
+    }
+
+    /// Present one progress event for retention on a task's
+    /// ring (`crate::progress`). Accepted only while the task
+    /// is `working`; returns whether the event was presented
+    /// (the ring's bounds may still drop it — the producer is
+    /// never blocked or failed by them). Emission does not
+    /// touch the working-deadline accounting: a task that
+    /// emits progress forever and never lands an outcome is
+    /// still failed at the deadline, its tail intact.
+    pub fn emit_progress(&self, id: &str, draft: EventDraft) -> bool {
+        let mut inner = self.inner.lock().expect("task store lock");
+        fail_overdue_working(&mut inner);
+        let Some(record) = inner.records.get_mut(id) else {
+            return false;
+        };
+        if !matches!(record.payload, TaskPayload::Working) {
+            return false;
+        }
+        record
+            .progress
+            .push(draft, Instant::now(), &iso8601_utc(SystemTime::now()));
+        true
+    }
+
+    /// The task's floor-channel progress payload: the full
+    /// retained tail as the §4 object, or `None` if the id is
+    /// unknown (including swept past its TTL, as `snapshot`).
+    pub fn progress_tail(&self, id: &str) -> Option<Value> {
+        let mut inner = self.inner.lock().expect("task store lock");
+        fail_overdue_working(&mut inner);
+        if let Some(record) = inner.records.get(id)
+            && record.expired(Instant::now())
+        {
+            inner.records.remove(id);
+            return None;
+        }
+        inner
+            .records
+            .get(id)
+            .map(|record| record.progress.tail_payload())
+    }
+
+    /// The task's live-channel progress delta for one session:
+    /// retained events past `after_seq`, filtered and capped
+    /// per the client's negotiated settings (`crate::progress`).
+    pub fn progress_delta(
+        &self,
+        id: &str,
+        after_seq: u64,
+        settings: &ClientProgressSettings,
+    ) -> Option<ProgressDelta> {
+        let inner = self.inner.lock().expect("task store lock");
+        inner
+            .records
+            .get(id)
+            .map(|record| record.progress.delta(after_seq, settings))
+    }
+
+    /// Record that the live channel has been offered a task's
+    /// progress up to `seq` (the coalescing policy's "unsent"
+    /// cursor).
+    pub fn mark_progress_live_sent(&self, id: &str, seq: u64) {
+        let mut inner = self.inner.lock().expect("task store lock");
+        if let Some(record) = inner.records.get_mut(id) {
+            record.progress.mark_live_sent(seq);
+        }
     }
 
     /// Answer a held task's input requests with the operator's
@@ -860,5 +944,65 @@ mod tests {
         store.cancel(&task.task_id).expect("cancel");
         let snapshot = store.snapshot(&task.task_id).expect("snapshot");
         assert_eq!(snapshot.status(), TaskStatus::Cancelled);
+    }
+
+    #[test]
+    fn progress_is_retained_while_working_and_read_back_as_tail() {
+        let store = TaskStore::new();
+        let task = store.create(None, "x").expect("create");
+        assert!(store.emit_progress(&task.task_id, EventDraft::phase("run", None, None)));
+        assert!(store.emit_progress(&task.task_id, EventDraft::percent(25)));
+        let tail = store.progress_tail(&task.task_id).expect("tail");
+        assert_eq!(tail["revision"], "1");
+        assert_eq!(tail["latestSeq"], 2);
+        assert_eq!(tail["droppedEvents"], 0);
+        let events = tail["events"].as_array().expect("events array");
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["kind"], "phase");
+        assert_eq!(events[1]["kind"], "percent");
+        // An unknown id has no tail.
+        assert!(store.progress_tail("task-999-999").is_none());
+        assert!(!store.emit_progress("task-999-999", EventDraft::percent(1)));
+    }
+
+    #[test]
+    fn held_task_emits_no_progress_and_terminal_tail_is_read_only() {
+        let store = TaskStore::new();
+        let task = store
+            .create(Some(held_call()), "do the thing")
+            .expect("create");
+        // The design's §6: a held task has emitted no run
+        // progress — the run has not started.
+        assert!(!store.emit_progress(&task.task_id, EventDraft::phase("run", None, None)));
+        let tail = store.progress_tail(&task.task_id).expect("tail");
+        assert_eq!(tail["events"].as_array().expect("events array").len(), 0);
+        // Release, emit, finish: the tail survives the terminal
+        // transition and no further emission is accepted.
+        let outcome = store
+            .update(&task.task_id, &approve_responses())
+            .expect("update");
+        assert!(matches!(outcome, UpdateOutcome::Released(_)));
+        assert!(store.emit_progress(&task.task_id, EventDraft::phase("run", None, None)));
+        store.finish(&task.task_id, TaskPayload::Cancelled);
+        assert!(!store.emit_progress(&task.task_id, EventDraft::percent(99)));
+        let tail = store.progress_tail(&task.task_id).expect("tail");
+        assert_eq!(tail["events"].as_array().expect("events array").len(), 1);
+    }
+
+    #[test]
+    fn cancel_keeps_the_retained_progress_tail() {
+        let store = TaskStore::new();
+        let task = store.create(None, "x").expect("create");
+        assert!(store.emit_progress(&task.task_id, EventDraft::note("before the cancel")));
+        store.cancel(&task.task_id).expect("cancel");
+        assert!(!store.begin_execution(&task.task_id));
+        let snapshot = store.snapshot(&task.task_id).expect("snapshot");
+        assert_eq!(snapshot.status(), TaskStatus::Cancelled);
+        // The design's §6: the progress a cancelled run emitted
+        // stays readable for the record's retained life.
+        let tail = store.progress_tail(&task.task_id).expect("tail");
+        let events = tail["events"].as_array().expect("events array");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["text"], "before the cancel");
     }
 }
