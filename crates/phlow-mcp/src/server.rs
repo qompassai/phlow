@@ -30,6 +30,7 @@ use crate::schema::validate_arguments;
 use crate::trajectory::{self, TrajectoryGate};
 use phlow_attention::{Focus, FocusBoard};
 use phlow_phlowgard::Decision;
+use phlow_phlowgard::triple_record::TripleRecorder;
 use serde_json::{Map, Value};
 use std::sync::{Arc, Mutex};
 
@@ -143,6 +144,12 @@ pub struct McpServer<R: McpRuntime> {
     /// byte-identical pre-extension behaviour. The signer only
     /// ever *attests* — it cannot allow, block, or alter a call.
     receipt_issuer: Option<ReceiptIssuer>,
+    /// Gate-triple recording (typed-plans corpus growth). When
+    /// set, it is installed into each trajectory gate as the
+    /// gate is configured (so configuration order does not
+    /// matter), and the gates record every proposal and its
+    /// resolution. `None` = off: dispatch is byte-identical.
+    triple: Option<(Arc<TripleRecorder>, String)>,
 }
 
 impl<R: McpRuntime> McpServer<R> {
@@ -155,6 +162,7 @@ impl<R: McpRuntime> McpServer<R> {
             trajectory_gate: None,
             hybrid_gate: None,
             receipt_issuer: None,
+            triple: None,
         }
     }
 
@@ -174,13 +182,32 @@ impl<R: McpRuntime> McpServer<R> {
     /// Configure the phlowgard trajectory gate. Operator-side
     /// act: the policy comes from operator configuration, never
     /// from the client being gated.
-    pub fn set_trajectory_gate(&mut self, gate: TrajectoryGate) {
+    pub fn set_trajectory_gate(&mut self, mut gate: TrajectoryGate) {
+        if let Some((recorder, run_id)) = &self.triple {
+            gate.set_recorder(Arc::clone(recorder), run_id.clone());
+        }
         self.trajectory_gate = Some(gate);
     }
 
     /// Configure the hybrid gate (operator-side act).
     pub fn set_hybrid_gate(&mut self, gate: HybridGate) {
+        if let Some((recorder, run_id)) = &self.triple {
+            gate.set_recorder(Arc::clone(recorder), run_id.clone());
+        }
         self.hybrid_gate = Some(gate);
+    }
+
+    /// Install gate-triple recording under `run_id`
+    /// (operator-side act). Applies to the gates already
+    /// configured and to any configured later.
+    pub fn set_triple_recorder(&mut self, recorder: Arc<TripleRecorder>, run_id: String) {
+        if let Some(gate) = &mut self.trajectory_gate {
+            gate.set_recorder(Arc::clone(&recorder), run_id.clone());
+        }
+        if let Some(gate) = &self.hybrid_gate {
+            gate.set_recorder(Arc::clone(&recorder), run_id.clone());
+        }
+        self.triple = Some((recorder, run_id));
     }
 
     /// Configure the decision-receipt signer (operator-side act:
@@ -253,6 +280,12 @@ impl<R: McpRuntime> McpServer<R> {
     /// Close the wrapped runtime. The serve path calls this
     /// exactly once when serving ends, on every exit path.
     pub fn close(&mut self) {
+        if let Some(gate) = &self.trajectory_gate {
+            gate.end_all_sessions();
+        }
+        if let Some(gate) = &self.hybrid_gate {
+            gate.end_all_sessions();
+        }
         self.runtime.close();
     }
 
@@ -474,6 +507,21 @@ impl<R: McpRuntime> McpServer<R> {
             } => Some(result),
             _ => None,
         };
+        // Triple recording: an allowed call with no successful
+        // result is the allowed-but-failed label. The gates only
+        // ever see successes (through `record_result`), so the
+        // dispatch point reports the failure.
+        if let Some((caller_name, task, _digest)) = &allowed
+            && success_result.is_none()
+        {
+            if hybrid_allowed {
+                if let Some(gate) = &self.hybrid_gate {
+                    gate.record_execution_failed(caller_name, task.as_deref());
+                }
+            } else if let Some(gate) = &mut self.trajectory_gate {
+                gate.record_execution_failed(caller_name, task.as_deref());
+            }
+        }
         if let Some((caller_name, task, digest)) = &allowed
             && let Some(result) = success_result
             && let Err(reason) = if hybrid_allowed {

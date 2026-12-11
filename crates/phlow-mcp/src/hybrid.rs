@@ -65,6 +65,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use phlow_phlowgard::provenance::{CorpusEntry, SourceKind};
+use phlow_phlowgard::triple_record::{ExecOutcome, TripleRecorder};
 use phlow_phlowgard::{
     Decision, Policy, ProposedAction, Trajectory, TrajectorySnapshot, seeded_trajectory,
     verify_snapshot,
@@ -98,6 +99,13 @@ fn key_for(caller: &str, task: Option<&str>) -> SessionKey {
 
 struct StoreInner {
     policy: Arc<Policy>,
+    /// Gate-triple recording (typed-plans corpus growth), held
+    /// in the store so every clone of the gate records to the
+    /// same file. `None` = off; recording never changes a
+    /// verdict.
+    recorder: Option<Arc<TripleRecorder>>,
+    /// The run id recorded lines carry.
+    run_id: String,
     sessions: HashMap<SessionKey, Trajectory>,
     /// Newest snapshot event count consumed per key (staleness).
     seeded_through: HashMap<SessionKey, u64>,
@@ -120,11 +128,21 @@ impl HybridGate {
         HybridGate {
             inner: Arc::new(Mutex::new(StoreInner {
                 policy: Arc::new(policy),
+                recorder: None,
+                run_id: "mcp".to_string(),
                 sessions: HashMap::new(),
                 seeded_through: HashMap::new(),
                 corpora: HashMap::new(),
             })),
         }
+    }
+
+    /// Install gate-triple recording under `run_id`
+    /// (operator-side act; see the store field docs).
+    pub fn set_recorder(&self, recorder: Arc<TripleRecorder>, run_id: String) {
+        let mut inner = self.lock();
+        inner.recorder = Some(recorder);
+        inner.run_id = run_id;
     }
 
     /// Load from policy TOML with the same coverage validation
@@ -243,6 +261,14 @@ impl HybridGate {
         };
         let mut guard = self.lock();
         let policy = Arc::clone(&guard.policy);
+        let pre = if guard.recorder.is_some() {
+            match Self::session(&mut guard, &key) {
+                Ok(trajectory) => Some(crate::trajectory::state_summary(trajectory, &policy)),
+                Err(_) => Some(serde_json::json!({"unavailable": true})),
+            }
+        } else {
+            None
+        };
         let decision = Self::session(&mut guard, &key)?
             .propose(&action)
             .map_err(|err| format!("phlowgard: {err}"))?;
@@ -257,6 +283,25 @@ impl HybridGate {
             .expect("session just proposed into existence");
         let corpus = inner.corpora.entry(key.clone()).or_default();
         provenance_step(&policy, trajectory, corpus, tool, args, &decision)?;
+        if let (Some(recorder), Some(pre)) = (&guard.recorder, pre) {
+            let seq = recorder.record_proposal(
+                "mcp",
+                &guard.run_id,
+                &key.binding,
+                pre,
+                &action,
+                &decision,
+            );
+            if let (Decision::Block(_), Some(seq)) = (&decision, seq) {
+                recorder.record_execution(
+                    "mcp",
+                    &guard.run_id,
+                    &key.binding,
+                    seq,
+                    ExecOutcome::Blocked,
+                );
+            }
+        }
         Ok(decision)
     }
 
@@ -334,7 +379,40 @@ impl HybridGate {
         };
         session
             .record_tool_result(tool, digest)
-            .map_err(|err| format!("phlowgard: {err}"))
+            .map_err(|err| format!("phlowgard: {err}"))?;
+        if let Some(recorder) = &inner.recorder {
+            recorder.record_execution_last(
+                "mcp",
+                &inner.run_id,
+                &key.binding,
+                ExecOutcome::Recorded,
+            );
+        }
+        Ok(())
+    }
+
+    /// Record an allowed call whose execution failed (reported
+    /// by the dispatch point; see the trajectory gate's twin).
+    pub fn record_execution_failed(&self, caller: &str, task: Option<&str>) {
+        let inner = self.lock();
+        if let Some(recorder) = &inner.recorder {
+            let key = key_for(caller, task);
+            recorder.record_execution_last("mcp", &inner.run_id, &key.binding, ExecOutcome::Failed);
+        }
+    }
+
+    /// Emit a `session_end` line for every live session (the
+    /// server's close path). Completion is `None`, as at the
+    /// trajectory gate.
+    pub fn end_all_sessions(&self) {
+        let inner = self.lock();
+        let Some(recorder) = &inner.recorder else {
+            return;
+        };
+        for (key, trajectory) in &inner.sessions {
+            let state = crate::trajectory::state_summary(trajectory, &inner.policy);
+            recorder.record_session_end("mcp", &inner.run_id, &key.binding, "ended", None, state);
+        }
     }
 
     /// Record a successful result *and* declare its content

@@ -280,6 +280,18 @@ fn serve(runtime: wiring::ProductionRuntime) -> Result<i32, String> {
             .map_err(|reason| format!("PHLOW_PHLOWGARD_POLICY ({path}): {reason}"))?;
         server.set_trajectory_gate(gate);
     }
+    // Gate-triple recording (typed-plans corpus growth): enabled
+    // only when the operator names a record file in the
+    // environment (`PHLOW_TRIPLE_RECORD`); the run id comes from
+    // `PHLOW_TRIPLE_RUN_ID` or defaults to `mcp-serve`. An
+    // unopenable file is a startup error, never a silent
+    // disable — the same posture as the gates above. With the
+    // variable unset the server behaves exactly as before.
+    if let Some(recorder) = phlow_mcp::TripleRecorder::from_env() {
+        let recorder = recorder?;
+        let run_id = phlow_mcp::TripleRecorder::run_id_from_env("mcp-serve");
+        server.set_triple_recorder(std::sync::Arc::new(recorder), run_id);
+    }
     // Phlowgard decision receipts (the ai.qompass/phlowgard-receipt
     // extension, Owner ruling 2026-12-09): enabled only when the
     // operator names a receipt key file in the environment. Unlike

@@ -52,11 +52,12 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use phlow_attention::{Decision as AttentionDecision, Focus, FocusBoard, Snapshot, TargetId};
 use phlow_editor::EditorTransport;
+use phlow_llm::LlmTransport;
 use phlow_phlowgard::event::{Event, JoinSpec, ProposedAction};
 use phlow_phlowgard::gate::{BlockInfo, Decision, RemedyOption, apply_sanitizer};
 use phlow_phlowgard::label::{LabelDelta, LabelSnapshot};
+use phlow_phlowgard::triple_record::{ExecOutcome, TripleRecorder, summarise_state};
 use phlow_phlowgard::{Policy, Trajectory};
-use phlow_llm::LlmTransport;
 use serde_json::{Value, json};
 
 use crate::runtime::Runtime;
@@ -314,6 +315,11 @@ pub struct Orchestrator {
     board: Arc<Mutex<FocusBoard>>,
     remedies: RemedyPolicy,
     accept_isolated_results: bool,
+    /// Gate-triple recording (typed-plans corpus growth): when
+    /// set, every session in a run records its gate traffic
+    /// under this run id. Off by default; unset, a run is
+    /// byte-identical to before.
+    triple: Option<(Arc<TripleRecorder>, String)>,
 }
 
 impl Orchestrator {
@@ -335,7 +341,16 @@ impl Orchestrator {
             board,
             remedies,
             accept_isolated_results,
+            triple: None,
         }
+    }
+
+    /// Install gate-triple recording for subsequent runs: every
+    /// gate proposal, execution outcome, and session end is
+    /// appended to `recorder` under `run_id`. Recording never
+    /// changes a verdict (see `phlow_phlowgard::triple_record`).
+    pub fn set_triple_recording(&mut self, recorder: Arc<TripleRecorder>, run_id: String) {
+        self.triple = Some((recorder, run_id));
     }
 
     /// Run all sessions concurrently and return their reports in
@@ -361,6 +376,7 @@ impl Orchestrator {
                 tx: service_tx.clone(),
             },
             inboxes,
+            triple: self.triple.clone(),
         });
         let policy_for_service = self.policy.clone();
         let service_join = std::thread::spawn(move || {
@@ -577,6 +593,7 @@ struct RunShared {
     accept_isolated_results: bool,
     service: ServiceHandle,
     inboxes: Arc<Mutex<InboxMap>>,
+    triple: Option<(Arc<TripleRecorder>, String)>,
 }
 
 struct RunState {
@@ -824,6 +841,24 @@ fn run_session(
             summary = format!("step bound {STEPS_MAX} reached");
         }
     }
+    if let Some((recorder, run)) = &shared.triple {
+        let (status_name, completed) = match status {
+            SessionStatus::Completed => ("completed", true),
+            SessionStatus::Blocked => ("blocked", false),
+            SessionStatus::Failed => ("failed", false),
+            SessionStatus::Deferred => ("deferred", false),
+        };
+        let final_state =
+            triple_pre(shared, &state).unwrap_or_else(|| json!({"unavailable": true}));
+        recorder.record_session_end(
+            "runtime",
+            run,
+            &state.agent_id,
+            status_name,
+            Some(completed),
+            final_state,
+        );
+    }
     SessionReport {
         agent_id: state.agent_id.clone(),
         status,
@@ -857,6 +892,48 @@ fn drain_inbox(shared: &RunShared, state: &mut RunState) -> Vec<InboxItem> {
 // ---------------------------------------------------------------------
 // Gated actions.
 
+/// The recorded state summary of `state`'s trajectory right
+/// now, when triple recording is installed. Captured *before* a
+/// proposal so the summary folds the log prefix the gate judges
+/// against (proposal events never join, so the folded label is
+/// the same either way; the log length is the honest prefix
+/// length). `None` when recording is off — the gate path then
+/// pays nothing.
+fn triple_pre(shared: &RunShared, state: &RunState) -> Option<Value> {
+    shared.triple.as_ref()?;
+    let snap = state.trajectory.snapshot().ok()?;
+    let effects: Vec<String> =
+        phlow_phlowgard::trajectory::fold(state.trajectory.policy(), state.trajectory.events())
+            .map(|folded| folded.effects.iter().cloned().collect())
+            .unwrap_or_default();
+    Some(summarise_state(
+        &snap,
+        &effects,
+        state.trajectory.events().len(),
+    ))
+}
+
+/// Record one gate proposal whose pre-state was captured by
+/// [`triple_pre`]. Returns the proposal's sequence number, for
+/// the execution link.
+fn triple_proposal(
+    shared: &RunShared,
+    state: &RunState,
+    pre: Option<Value>,
+    action: &ProposedAction,
+    decision: &Decision,
+) -> Option<u64> {
+    let (recorder, run) = shared.triple.as_ref()?;
+    recorder.record_proposal("runtime", run, &state.agent_id, pre?, action, decision)
+}
+
+/// Record how the proposal numbered `seq` resolved.
+fn triple_execution(shared: &RunShared, state: &RunState, seq: Option<u64>, outcome: ExecOutcome) {
+    if let (Some((recorder, run)), Some(seq)) = (&shared.triple, seq) {
+        recorder.record_execution("runtime", run, &state.agent_id, seq, outcome);
+    }
+}
+
 enum ToolOutcome {
     Value(Value),
     Blocked(BlockInfo),
@@ -877,13 +954,15 @@ fn gated_tool_call(
         tool: tool.to_string(),
         args: args.clone(),
     };
+    let pre = triple_pre(shared, state);
     let decision = match state.trajectory.propose(&action) {
         Ok(decision) => decision,
         Err(err) => return ToolOutcome::Failed(err.to_string()),
     };
+    let mut last_seq = triple_proposal(shared, state, pre, &action, &decision);
     let info = match decision {
         Decision::Allow(info) => {
-            return dispatch_and_record(shared, state, tool, args, &info.digest);
+            return dispatch_and_record(shared, state, tool, args, &info.digest, last_seq);
         }
         Decision::Block(info) => info,
     };
@@ -904,8 +983,21 @@ fn gated_tool_call(
                 tool: tool.to_string(),
                 args: sanitized.clone(),
             };
-            if let Ok(Decision::Allow(allow)) = state.trajectory.propose(&retry) {
-                return dispatch_and_record(shared, state, tool, &sanitized, &allow.digest);
+            let retry_pre = triple_pre(shared, state);
+            if let Ok(decision) = state.trajectory.propose(&retry) {
+                if let Some(seq) = triple_proposal(shared, state, retry_pre, &retry, &decision) {
+                    last_seq = Some(seq);
+                }
+                if let Decision::Allow(allow) = decision {
+                    return dispatch_and_record(
+                        shared,
+                        state,
+                        tool,
+                        &sanitized,
+                        &allow.digest,
+                        last_seq,
+                    );
+                }
             }
         }
     }
@@ -925,8 +1017,14 @@ fn gated_tool_call(
                 digest: info.digest.clone(),
                 marks,
             });
-            if let Ok(Decision::Allow(allow)) = state.trajectory.propose(&action) {
-                return dispatch_and_record(shared, state, tool, args, &allow.digest);
+            let retry_pre = triple_pre(shared, state);
+            if let Ok(decision) = state.trajectory.propose(&action) {
+                if let Some(seq) = triple_proposal(shared, state, retry_pre, &action, &decision) {
+                    last_seq = Some(seq);
+                }
+                if let Decision::Allow(allow) = decision {
+                    return dispatch_and_record(shared, state, tool, args, &allow.digest, last_seq);
+                }
             }
         }
     }
@@ -938,8 +1036,22 @@ fn gated_tool_call(
             .iter()
             .any(|option| matches!(option, RemedyOption::Isolate))
     {
-        return isolate_tool_call(shared, factory, state, tool, args, info);
+        let outcome = isolate_tool_call(shared, factory, state, tool, args, info);
+        let exec = match &outcome {
+            ToolOutcome::Value(_) => {
+                if shared.accept_isolated_results {
+                    ExecOutcome::Recorded
+                } else {
+                    ExecOutcome::NotRecorded
+                }
+            }
+            ToolOutcome::Blocked(_) => ExecOutcome::Blocked,
+            ToolOutcome::Failed(_) => ExecOutcome::Failed,
+        };
+        triple_execution(shared, state, last_seq, exec);
+        return outcome;
     }
+    triple_execution(shared, state, last_seq, ExecOutcome::Blocked);
     ToolOutcome::Blocked(info)
 }
 
@@ -949,13 +1061,16 @@ fn dispatch_and_record(
     tool: &str,
     args: &Value,
     digest: &str,
+    triple_seq: Option<u64>,
 ) -> ToolOutcome {
     let log = state.trajectory.events().to_vec();
     let value = shared.service.dispatch(&state.agent_id, tool, args, log);
     if value.get("error").is_some() {
+        triple_execution(shared, state, triple_seq, ExecOutcome::Failed);
         return ToolOutcome::Failed(format!("dispatch of {tool} refused: {value}"));
     }
     let _ = state.trajectory.record_tool_result(tool, digest);
+    triple_execution(shared, state, triple_seq, ExecOutcome::Recorded);
     ToolOutcome::Value(value)
 }
 
@@ -1148,6 +1263,7 @@ fn gated_send(
         destination: destination.to_string(),
         payload_label: None,
     };
+    let pre = triple_pre(shared, state);
     let decision = state.trajectory.propose(&action).map_err(|err| BlockInfo {
         digest: String::new(),
         reasons: vec![phlow_phlowgard::gate::BlockReason::PolicyMismatch {
@@ -1155,8 +1271,15 @@ fn gated_send(
         }],
         remedies: phlow_phlowgard::gate::RemedyPlan::default(),
     })?;
+    let mut last_seq = triple_proposal(shared, state, pre, &action, &decision);
     let info = match decision {
-        Decision::Allow(_) => return route_message(shared, state, destination, text),
+        Decision::Allow(_) => {
+            let routed = route_message(shared, state, destination, text);
+            if routed.is_ok() {
+                triple_execution(shared, state, last_seq, ExecOutcome::Routed);
+            }
+            return routed;
+        }
         Decision::Block(info) => info,
     };
     if shared.remedies.authority
@@ -1174,8 +1297,18 @@ fn gated_send(
                 digest: info.digest.clone(),
                 marks,
             });
-            if let Ok(Decision::Allow(_)) = state.trajectory.propose(&action) {
-                return route_message(shared, state, destination, text);
+            let retry_pre = triple_pre(shared, state);
+            if let Ok(decision) = state.trajectory.propose(&action) {
+                if let Some(seq) = triple_proposal(shared, state, retry_pre, &action, &decision) {
+                    last_seq = Some(seq);
+                }
+                if let Decision::Allow(_) = decision {
+                    let routed = route_message(shared, state, destination, text);
+                    if routed.is_ok() {
+                        triple_execution(shared, state, last_seq, ExecOutcome::Routed);
+                    }
+                    return routed;
+                }
             }
         }
     }
@@ -1200,9 +1333,11 @@ fn gated_send(
                 step: Some(child_step),
             }),
         ) {
+            triple_execution(shared, state, last_seq, ExecOutcome::Routed);
             return Ok(json!({"delivered": destination, "via": "isolated child"}));
         }
     }
+    triple_execution(shared, state, last_seq, ExecOutcome::Blocked);
     Err(info)
 }
 
@@ -1460,6 +1595,245 @@ permits_tools = ["send_email", "publish_digest"]
 
     fn factory() -> ClosureFactory<impl Fn(&str) -> Box<dyn SessionAgent>> {
         ClosureFactory(|_task| -> Box<dyn SessionAgent> { Box::new(ScriptAgent::new(Vec::new())) })
+    }
+
+    // ------------------------------------------------------------
+    // Triple recording (typed-plans corpus growth): the runtime
+    // seed-corpus generator. Scripted multi-step sessions run
+    // through the real driver + gate with a recorder installed;
+    // the assembled corpus is asserted for the shapes the corpus
+    // measurement found missing (multi-step plans, downstream
+    // blocks, allowed-but-failed executions). When
+    // `PHLOW_TRIPLE_SEED_RUNTIME` names a path, the run also
+    // writes the assembled corpus there (the seed-generation
+    // run); the assertions hold either way.
+
+    struct FailDispatcher;
+
+    impl ToolDispatcher for FailDispatcher {
+        fn dispatch(&mut self, _agent_id: &str, tool: &str, _args: &Value) -> Value {
+            json!({"error": format!("{tool} exploded")})
+        }
+    }
+
+    #[test]
+    fn triple_record_seedgen_runtime() {
+        use phlow_phlowgard::triple_record::{TripleRecorder, assemble_corpus, corpus_to_string};
+        let dir = std::env::temp_dir().join(format!("phlow-triple-seed-rt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("seed dir");
+        let record_path = dir.join("runtime-records.jsonl");
+        let _ = std::fs::remove_file(&record_path);
+        let recorder = Arc::new(TripleRecorder::open(&record_path).expect("recorder opens"));
+
+        let run_one = |spec: SessionSpec,
+                       agent: ScriptAgent,
+                       remedies: RemedyPolicy,
+                       failing: bool,
+                       with_sender: bool,
+                       with_authority: bool|
+         -> SessionReport {
+            let mut orch = orchestrator(remedies, false);
+            orch.set_triple_recording(Arc::clone(&recorder), "seed-runtime".to_string());
+            let dispatcher: Box<dyn ToolDispatcher> = if failing {
+                Box::new(FailDispatcher)
+            } else {
+                RecordingDispatcher::default().boxed().0
+            };
+            let sender: Option<Box<dyn ExternalSender>> = if with_sender {
+                Some(Box::new(RecordingSender::default()))
+            } else {
+                None
+            };
+            let authority: Option<Box<dyn AuthorityCallback>> = if with_authority {
+                Some(Box::new(ApprovingAuthority {
+                    requests: Arc::new(Mutex::new(Vec::new())),
+                }))
+            } else {
+                None
+            };
+            let sessions = vec![(spec, Box::new(agent) as Box<dyn SessionAgent>)];
+            let reports = orch.run(&factory(), sessions, dispatcher, authority, sender);
+            reports.into_iter().next().expect("one report")
+        };
+
+        let tool = |name: &str, args: Value| Step::ToolCall {
+            tool: name.to_string(),
+            args,
+        };
+
+        // a: an early effect poisons a later call (downstream
+        // block caused by step 1).
+        let report = run_one(
+            spec("seed-a"),
+            ScriptAgent::new(vec![
+                tool("plan", json!({})),
+                tool("deploy_guarded", json!({})),
+            ]),
+            RemedyPolicy::none(),
+            false,
+            false,
+            false,
+        );
+        assert_eq!(report.status, SessionStatus::Blocked, "{}", report.summary);
+        // b: allowed, then the execution itself fails.
+        let report = run_one(
+            spec("seed-b"),
+            ScriptAgent::new(vec![tool("read_note", json!({}))]),
+            RemedyPolicy::none(),
+            true,
+            false,
+            false,
+        );
+        assert_eq!(report.status, SessionStatus::Failed, "{}", report.summary);
+        // c: a read narrows the audience; the message out is
+        // blocked on the narrowed label.
+        let report = run_one(
+            spec("seed-c"),
+            ScriptAgent::new(vec![
+                tool("read_note", json!({})),
+                Step::SendMessage {
+                    destination: "external:world".to_string(),
+                    text: "hello".to_string(),
+                },
+            ]),
+            RemedyPolicy::none(),
+            false,
+            true,
+            false,
+        );
+        assert_eq!(report.status, SessionStatus::Blocked, "{}", report.summary);
+        // d: lowered trust blocks the publish; the sanitizer
+        // remedy re-proposes and the retry executes.
+        let mut lowered = spec("seed-d");
+        lowered.start_delta = Some(LabelDelta::trust("suspicious"));
+        let report = run_one(
+            lowered,
+            ScriptAgent::new(vec![tool(
+                "publish_digest",
+                json!({"parts": [{"text": "summary"}, {"file": "raw.bin"}]}),
+            )]),
+            RemedyPolicy {
+                sanitize: true,
+                ..RemedyPolicy::none()
+            },
+            false,
+            false,
+            false,
+        );
+        assert_eq!(
+            report.status,
+            SessionStatus::Completed,
+            "{}",
+            report.summary
+        );
+        // e: a read narrows the audience; the authority remedy
+        // approves the send the narrowed label blocks.
+        let report = run_one(
+            spec("seed-e"),
+            ScriptAgent::new(vec![
+                tool("read_note", json!({})),
+                tool("send_email", json!({"recipient": "cfo@example.com"})),
+            ]),
+            RemedyPolicy {
+                authority: true,
+                ..RemedyPolicy::none()
+            },
+            false,
+            false,
+            true,
+        );
+        assert_eq!(
+            report.status,
+            SessionStatus::Completed,
+            "{}",
+            report.summary
+        );
+        // f: a plain two-step happy path.
+        let report = run_one(
+            spec("seed-f"),
+            ScriptAgent::new(vec![
+                tool("read_note", json!({})),
+                tool("send_email", json!({"recipient": "op@example.com"})),
+            ]),
+            RemedyPolicy::none(),
+            false,
+            false,
+            false,
+        );
+        assert_eq!(
+            report.status,
+            SessionStatus::Completed,
+            "{}",
+            report.summary
+        );
+        // g: a low-trust start cannot deploy.
+        let mut tainted = spec("seed-g");
+        tainted.start_delta = Some(LabelDelta::trust("suspicious"));
+        let report = run_one(
+            tainted,
+            ScriptAgent::new(vec![tool("deploy", json!({}))]),
+            RemedyPolicy::none(),
+            false,
+            false,
+            false,
+        );
+        assert_eq!(report.status, SessionStatus::Blocked, "{}", report.summary);
+
+        assert_eq!(recorder.dropped(), 0, "no record may be dropped");
+        let text = std::fs::read_to_string(&record_path).expect("record file");
+        let raw_lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        let lines: Vec<Value> = raw_lines
+            .iter()
+            .map(|line| serde_json::from_str(line).expect("record line parses"))
+            .collect();
+        let proposals = lines.iter().filter(|l| l["kind"] == "proposal").count();
+        let executions = lines.iter().filter(|l| l["kind"] == "execution").count();
+        let ends = lines.iter().filter(|l| l["kind"] == "session_end").count();
+        assert_eq!(proposals, 13, "the seven sessions propose thirteen actions");
+        assert_eq!(
+            executions, 11,
+            "remedied first proposals carry no execution line"
+        );
+        assert_eq!(ends, 7, "one session end per session");
+
+        let triples = assemble_corpus(&raw_lines);
+        assert_eq!(triples.len(), 13);
+        let multi = triples
+            .iter()
+            .filter(|t| t["downstream"]["session_proposals"].as_u64().unwrap_or(0) >= 2)
+            .count();
+        assert_eq!(multi, 11, "five of seven sessions are multi-step");
+        let blocks = triples
+            .iter()
+            .filter(|t| t["verdict"]["decision"] == "block")
+            .count();
+        assert_eq!(blocks, 5, "a, c, d-first, e-first, g block");
+        let failed = triples
+            .iter()
+            .filter(|t| t["execution"]["outcome"] == "failed")
+            .count();
+        assert_eq!(failed, 1, "seed-b is the allowed-but-failed triple");
+        let downstream = triples
+            .iter()
+            .filter(|t| t["downstream"]["later_block"] == true)
+            .count();
+        assert_eq!(
+            downstream, 3,
+            "a's plan and the reads in c and e are followed by blocks"
+        );
+        let approved = triples
+            .iter()
+            .filter(|t| t["verdict"]["via_approval"] == true)
+            .count();
+        assert_eq!(approved, 1, "seed-e's retry is approval-carried");
+        assert!(
+            triples.iter().all(|t| t["human_label"].is_null()),
+            "no human verdicts exist in scripted traffic"
+        );
+
+        if let Ok(out) = std::env::var("PHLOW_TRIPLE_SEED_RUNTIME") {
+            std::fs::write(&out, corpus_to_string(&triples)).expect("seed corpus writes");
+        }
     }
 
     // ------------------------------------------------------------

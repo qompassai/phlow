@@ -121,8 +121,9 @@ use phlow_phlowgard::provenance::{
     CORPUS_BYTES_MAX, CORPUS_ENTRIES_MAX, CORPUS_ENTRY_BYTES_MAX, CorpusEntry, SourceKind,
     attention_marks, compute_provenance, provenance_cleared,
 };
+use phlow_phlowgard::triple_record::{ExecOutcome, TripleRecorder, summarise_state};
 use phlow_phlowgard::{ArgProvenanceReq, Decision, Event, Policy, ProposedAction, Trajectory};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::protocol::tool_specs;
 
@@ -253,11 +254,38 @@ struct SessionState {
     corpus: SessionCorpus,
 }
 
+/// The recorded session id for a session key: the caller, with
+/// the task binding appended when one refines the key.
+fn session_id(key: &SessionKey) -> String {
+    match &key.task {
+        Some(task) => format!("{}#{task}", key.caller),
+        None => key.caller.clone(),
+    }
+}
+
+/// The triple recorder's state summary for one trajectory.
+pub(crate) fn state_summary(trajectory: &Trajectory, policy: &Policy) -> Value {
+    let Ok(snap) = trajectory.snapshot() else {
+        return json!({"unavailable": true});
+    };
+    let effects: Vec<String> = phlow_phlowgard::trajectory::fold(policy, trajectory.events())
+        .map(|folded| folded.effects.iter().cloned().collect())
+        .unwrap_or_default();
+    summarise_state(&snap, &effects, trajectory.events().len())
+}
+
 /// The trajectory gate: one phlowgard [`Policy`] and the live
 /// per-session trajectories evaluated against it.
 pub struct TrajectoryGate {
     policy: Arc<Policy>,
     sessions: HashMap<SessionKey, SessionState>,
+    /// Gate-triple recording (typed-plans corpus growth). `None`
+    /// = off: dispatch is byte-identical to before. When set,
+    /// every proposal and its resolution is appended to the
+    /// recorder; recording never changes a verdict.
+    recorder: Option<Arc<TripleRecorder>>,
+    /// The run id recorded lines carry.
+    run_id: String,
 }
 
 impl TrajectoryGate {
@@ -266,7 +294,16 @@ impl TrajectoryGate {
         TrajectoryGate {
             policy: Arc::new(policy),
             sessions: HashMap::new(),
+            recorder: None,
+            run_id: "mcp".to_string(),
         }
+    }
+
+    /// Install gate-triple recording under `run_id`
+    /// (operator-side act; see the field docs).
+    pub fn set_recorder(&mut self, recorder: Arc<TripleRecorder>, run_id: String) {
+        self.recorder = Some(recorder);
+        self.run_id = run_id;
     }
 
     /// Load a gate from policy TOML text, validating that the
@@ -347,7 +384,11 @@ impl TrajectoryGate {
             args: args.clone(),
         };
         let policy = Arc::clone(&self.policy);
+        let recorder = self.recorder.clone();
         let session = self.session(&key)?;
+        let pre = recorder
+            .as_ref()
+            .map(|_| state_summary(&session.trajectory, &policy));
         let decision = session
             .trajectory
             .propose(&action)
@@ -360,6 +401,25 @@ impl TrajectoryGate {
             args,
             &decision,
         )?;
+        if let (Some(recorder), Some(pre)) = (recorder, pre) {
+            let seq = recorder.record_proposal(
+                "mcp",
+                &self.run_id,
+                &session_id(&key),
+                pre,
+                &action,
+                &decision,
+            );
+            if let (Decision::Block(_), Some(seq)) = (&decision, seq) {
+                recorder.record_execution(
+                    "mcp",
+                    &self.run_id,
+                    &session_id(&key),
+                    seq,
+                    ExecOutcome::Blocked,
+                );
+            }
+        }
         Ok(decision)
     }
 
@@ -432,7 +492,10 @@ impl TrajectoryGate {
             tool: tool.to_string(),
             args: args.clone(),
         };
-        let digest = self.session(&key)?.trajectory.decision_inputs_digest(&action);
+        let digest = self
+            .session(&key)?
+            .trajectory
+            .decision_inputs_digest(&action);
         Ok(crate::receipt::inputs_hash(&digest, caller))
     }
 
@@ -458,7 +521,57 @@ impl TrajectoryGate {
         session
             .trajectory
             .record_tool_result(tool, digest)
-            .map_err(|err| format!("phlowgard: {err}"))
+            .map_err(|err| format!("phlowgard: {err}"))?;
+        if let Some(recorder) = &self.recorder {
+            recorder.record_execution_last(
+                "mcp",
+                &self.run_id,
+                &session_id(&key),
+                ExecOutcome::Recorded,
+            );
+        }
+        Ok(())
+    }
+
+    /// Record an allowed call whose execution failed. The gate
+    /// itself only ever sees successes (through
+    /// [`TrajectoryGate::record_result`]); the dispatch point
+    /// reports the failures so the corpus carries the
+    /// allowed-but-failed label `decide()` cannot produce.
+    pub fn record_execution_failed(&self, caller: &str, task: Option<&str>) {
+        if let Some(recorder) = &self.recorder {
+            let key = SessionKey {
+                caller: caller.to_string(),
+                task: task.map(str::to_string),
+            };
+            recorder.record_execution_last(
+                "mcp",
+                &self.run_id,
+                &session_id(&key),
+                ExecOutcome::Failed,
+            );
+        }
+    }
+
+    /// Emit a `session_end` line for every live session (the
+    /// server's close path). Completion is `None`: a connection
+    /// ending is not a task verdict, and the corpus does not
+    /// fabricate one.
+    pub fn end_all_sessions(&self) {
+        let Some(recorder) = &self.recorder else {
+            return;
+        };
+        for (key, session) in &self.sessions {
+            let state = state_summary(&session.trajectory, &self.policy);
+            recorder.record_session_end(
+                "mcp",
+                &self.run_id,
+                &session_id(key),
+                "ended",
+                None,
+                state,
+            );
+        }
     }
 
     /// Record a successful result *and* declare its content in

@@ -51,6 +51,7 @@ pub mod provenance;
 pub mod snapshot;
 pub mod surface;
 pub mod trajectory;
+pub mod triple_record;
 
 pub use error::FlowError;
 pub use event::{Event, JoinSpec, ProposedAction};

@@ -49,6 +49,8 @@ pub use passport::{
     PassportCall, PassportCeiling, PassportGate, bundle_tools, issue_token, verify_token,
     verifying_key_b64, verifying_key_from_b64,
 };
+pub use phlow_phlowgard::triple_record;
+pub use phlow_phlowgard::triple_record::TripleRecorder;
 pub use protocol::{
     CACHE_SCOPE, CACHE_TTL_MS, INSTRUCTIONS, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST,
     MAX_FRAME_BYTES, META_CLIENT_CAPABILITIES, META_CLIENT_INFO, META_PROTOCOL_VERSION,
