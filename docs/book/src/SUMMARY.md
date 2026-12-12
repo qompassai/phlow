@@ -3,6 +3,7 @@
 - [Introduction](introduction.md)
 - [Architecture](architecture.md)
 - [The MCP stdio contract](mcp.md)
+- [Capability doc](capabilities.md)
 - [The private Neovim socket](editor.md)
 - [Safety model](safety.md)
 - [The CLI](cli.md)
