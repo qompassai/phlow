@@ -446,6 +446,12 @@ fn reason_message(reason: &crate::gate::BlockReason) -> String {
         BlockReason::AttentionRequired { marks } => {
             format!("attention required: {}", marks.join(", "))
         }
+        BlockReason::NoActiveStep { tool } => {
+            format!("no workflow step is active; tool {tool} cannot run outside a step")
+        }
+        BlockReason::StepScopeDenied { step, tool } => {
+            format!("tool {tool} is outside the active step {step}'s scope")
+        }
         BlockReason::PolicyMismatch { detail } => detail.clone(),
     }
 }

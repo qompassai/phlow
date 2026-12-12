@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 
 use crate::error::FlowError;
 use crate::label::{Label, LabelDelta, LabelSnapshot, ReaderSet};
-use crate::{POLICY_TOOLS_MAX, READER_TOKENS_MAX, TOKEN_BYTES_MAX};
+use crate::{POLICY_STEPS_MAX, POLICY_TOOLS_MAX, READER_TOKENS_MAX, TOKEN_BYTES_MAX};
 
 /// Deepest audience-token expansion chain (group → group → …).
 pub const EXPANSION_DEPTH_MAX: usize = 8;
@@ -60,6 +60,8 @@ struct PolicyToml {
     sanitizers: Vec<Sanitizer>,
     #[serde(default)]
     authorities: Vec<Authority>,
+    #[serde(default)]
+    steps: Vec<StepScope>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -226,6 +228,32 @@ pub enum SanitizerKind {
     DropParts,
 }
 
+/// One workflow step's scope: the tools callable while the
+/// step is active.
+///
+/// A step can only narrow the policy: every named tool must
+/// have a contract (checked at load), so a step's set is always
+/// a subset of the policy's contracted tools. The gate enforces
+/// the scope only while the step is the log's active step;
+/// scopes never combine — that non-combination is the mechanism.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepScope {
+    /// Step name as recorded by the host (at the runtime seam,
+    /// the role name: `planner`, `coder`, `reviewer`).
+    pub name: String,
+    /// Tool names callable during this step.
+    #[serde(default)]
+    pub tools: Vec<String>,
+}
+
+impl StepScope {
+    /// May a call to `tool` be decided under this step?
+    pub fn permits(&self, tool: &str) -> bool {
+        self.tools.iter().any(|name| name == tool)
+    }
+}
+
 /// An authority that may approve one gated action.
 ///
 /// An approval satisfies attention marks and may override the
@@ -294,6 +322,7 @@ pub struct Policy {
     sources: BTreeMap<String, Source>,
     sanitizers: Vec<Sanitizer>,
     authorities: Vec<Authority>,
+    steps: BTreeMap<String, StepScope>,
 }
 
 impl Policy {
@@ -345,6 +374,36 @@ impl Policy {
                 return Err(FlowError::Policy("duplicate tool contract".to_string()));
             }
         }
+        if parsed.steps.len() > POLICY_STEPS_MAX {
+            return Err(FlowError::Policy(format!(
+                "policy declares {} steps; the bound is {POLICY_STEPS_MAX}",
+                parsed.steps.len()
+            )));
+        }
+        let mut steps = BTreeMap::new();
+        for step in parsed.steps {
+            check_token(&step.name, "step name")?;
+            if step.tools.len() > POLICY_TOOLS_MAX {
+                return Err(FlowError::Policy(format!(
+                    "step {} names {} tools; the bound is {POLICY_TOOLS_MAX}",
+                    step.name,
+                    step.tools.len()
+                )));
+            }
+            let mut seen = BTreeSet::new();
+            for tool in &step.tools {
+                check_token(tool, "step tool name")?;
+                if !seen.insert(tool.clone()) {
+                    return Err(FlowError::Policy(format!(
+                        "step {} names tool {tool} twice",
+                        step.name
+                    )));
+                }
+            }
+            if steps.insert(step.name.clone(), step).is_some() {
+                return Err(FlowError::Policy("duplicate step scope".to_string()));
+            }
+        }
         let mut destinations = BTreeMap::new();
         for destination in parsed.destinations {
             check_token(&destination.name, "destination name")?;
@@ -383,6 +442,7 @@ impl Policy {
             sources,
             sanitizers: parsed.sanitizers,
             authorities: parsed.authorities,
+            steps,
         };
 
         // The trajectory start label: policy-declared, or the top
@@ -467,6 +527,19 @@ impl Policy {
         for sanitizer in &self.sanitizers {
             self.resolve_delta(&sanitizer.result_delta)?;
         }
+        // Step scopes: every named tool must have a contract. A
+        // step naming an undeclared tool is a policy bug, found
+        // here at load, not at dispatch.
+        for step in self.steps.values() {
+            for tool in &step.tools {
+                if !self.tools.contains_key(tool) {
+                    return Err(FlowError::Policy(format!(
+                        "step {} names tool {tool}, which has no contract",
+                        step.name
+                    )));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -511,6 +584,23 @@ impl Policy {
     /// All declared tool names, sorted (BTreeMap order).
     pub fn tool_names(&self) -> Vec<String> {
         self.tools.keys().cloned().collect()
+    }
+
+    /// The scope declared for step `name`, if any.
+    pub fn step(&self, name: &str) -> Option<&StepScope> {
+        self.steps.get(name)
+    }
+
+    /// Does this policy declare a step table? Gate step
+    /// enforcement is gated on this: no table, no step checks —
+    /// the gate behaves exactly as it did before step scopes.
+    pub fn has_steps(&self) -> bool {
+        !self.steps.is_empty()
+    }
+
+    /// All declared step names, sorted (BTreeMap order).
+    pub fn step_names(&self) -> Vec<String> {
+        self.steps.keys().cloned().collect()
     }
 
     /// The destination declaration for `name`, if declared.

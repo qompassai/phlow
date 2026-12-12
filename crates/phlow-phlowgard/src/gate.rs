@@ -33,6 +33,15 @@
 //!   delta — that is the point of the transform — while the
 //!   trajectory label still joins the result delta for everything
 //!   after.
+//!
+//! **Step scopes** add the temporal axis: when the policy
+//! declares a step table, a tool call is checked against the
+//! log's active step before the remaining checks run — no active
+//! step, or a tool outside the active step's scope, blocks.
+//! Step refusals are structural, like effect failures: no
+//! approval clears them and no remedy is offered, because an
+//! override would let one step spend another step's grant — the
+//! cross-step chaining the mechanism exists to refuse.
 
 use sha2::{Digest, Sha256};
 
@@ -100,6 +109,22 @@ pub enum BlockReason {
     /// bug, fixable only by the policy author).
     NoContract {
         /// The undeclared tool.
+        tool: String,
+    },
+    /// The policy declares step scopes but no step is active in
+    /// the log: under a step table, every call happens inside a
+    /// step the host recorded, or not at all (fail closed).
+    NoActiveStep {
+        /// The tool that was called with no step active.
+        tool: String,
+    },
+    /// The active step's scope does not cover the tool. Another
+    /// step may permit it — that is exactly the point: the grant
+    /// is not spendable here, and no approval clears this.
+    StepScopeDenied {
+        /// The active step.
+        step: String,
+        /// The tool outside its scope.
         tool: String,
     },
     /// The destination is not declared in policy.
@@ -261,6 +286,40 @@ fn decide_tool(
             remedies: RemedyPlan::default(),
         });
     };
+
+    // The step check, when the policy declares a step table: the
+    // call must fall inside the log's active step's scope. It
+    // runs before the sanitizer and approval passes on purpose —
+    // a step refusal is structural (like an effect failure, it
+    // is never approval-clearable), so it must not be reachable
+    // by the pass below that clears reasons an approval covers.
+    // With no step table the gate is exactly as it was.
+    if policy.has_steps() {
+        match folded.step.as_deref() {
+            None => {
+                return Decision::Block(BlockInfo {
+                    digest,
+                    reasons: vec![BlockReason::NoActiveStep {
+                        tool: tool.to_string(),
+                    }],
+                    remedies: RemedyPlan::default(),
+                });
+            }
+            Some(step) => {
+                let in_scope = policy.step(step).is_some_and(|scope| scope.permits(tool));
+                if !in_scope {
+                    return Decision::Block(BlockInfo {
+                        digest,
+                        reasons: vec![BlockReason::StepScopeDenied {
+                            step: step.to_string(),
+                            tool: tool.to_string(),
+                        }],
+                        remedies: RemedyPlan::default(),
+                    });
+                }
+            }
+        }
+    }
     // A sanitizer armed by the log replaces the send label with its
     // declared result label and the arguments with their sanitized
     // form, for this one decision.

@@ -247,11 +247,17 @@ pub(crate) fn render_output(output: &Value) -> String {
     }
 }
 
-/// One session at this gate: its trajectory and its declared
-/// corpus.
+/// One session at this gate: its trajectory, its declared
+/// corpus, and the workflow step it is currently in.
 struct SessionState {
     trajectory: Trajectory,
     corpus: SessionCorpus,
+    /// The step last noted by the host through
+    /// [`TrajectoryGate::note_step`]; `None` until the first
+    /// note. The trajectory's fold is the authority — this
+    /// field only remembers what the gate last recorded, so an
+    /// unchanged step appends nothing.
+    step: Option<String>,
 }
 
 /// The recorded session id for a session key: the caller, with
@@ -351,6 +357,7 @@ impl TrajectoryGate {
                 SessionState {
                     trajectory: Trajectory::new(Arc::clone(&self.policy)),
                     corpus: SessionCorpus::default(),
+                    step: None,
                 },
             );
         }
@@ -455,6 +462,50 @@ impl TrajectoryGate {
             source: source.to_string(),
             text: text.to_string(),
         })
+    }
+
+    /// Note the workflow step the session is now in. The host
+    /// notes the step — at the runtime seam, the dispatching
+    /// role — before proposing that step's calls. On a change,
+    /// the previous step is ended and the new one started on
+    /// the session trajectory, in the revoke-before-activate
+    /// order the fold enforces; an unchanged step records
+    /// nothing. When the policy declares no step table this is
+    /// a no-op, so step-less sessions' logs are exactly what
+    /// they were before step scopes existed.
+    ///
+    /// An error is a gate failure and fails closed: an
+    /// undeclared step name under a step-table policy, or a
+    /// full log.
+    pub fn note_step(
+        &mut self,
+        caller: &str,
+        task: Option<&str>,
+        step: &str,
+    ) -> Result<(), String> {
+        if !self.policy.has_steps() {
+            return Ok(());
+        }
+        let key = SessionKey {
+            caller: caller.to_string(),
+            task: task.map(str::to_string),
+        };
+        let session = self.session(&key)?;
+        if session.step.as_deref() == Some(step) {
+            return Ok(());
+        }
+        if let Some(previous) = session.step.take() {
+            session
+                .trajectory
+                .record_step_ended(&previous)
+                .map_err(|err| format!("phlowgard: {err}"))?;
+        }
+        session
+            .trajectory
+            .record_step_started(step)
+            .map_err(|err| format!("phlowgard: {err}"))?;
+        session.step = Some(step.to_string());
+        Ok(())
     }
 
     /// The session trajectory's recorded events, when a session
@@ -644,6 +695,12 @@ fn reason_text(reason: &BlockReason) -> String {
         }
         BlockReason::AttentionRequired { marks } => {
             format!("attention required: {}", marks.join(", "))
+        }
+        BlockReason::NoActiveStep { tool } => {
+            format!("no workflow step is active; tool {tool} cannot run outside a step")
+        }
+        BlockReason::StepScopeDenied { step, tool } => {
+            format!("tool {tool} is outside the active step {step}'s scope")
         }
         BlockReason::PolicyMismatch { detail } => detail.clone(),
     }

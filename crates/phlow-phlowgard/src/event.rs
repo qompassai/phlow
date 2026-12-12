@@ -102,6 +102,24 @@ pub enum Event {
         /// The effect string.
         effect: String,
     },
+    /// A workflow step started. Host-recorded only: the runtime
+    /// records step transitions as it advances the workflow (at
+    /// the runtime seam, the step is the dispatching role). The
+    /// fold derives the active step from these events; the event
+    /// itself changes no label — a step scope bounds which calls
+    /// may be decided, it grants nothing.
+    StepStarted {
+        /// The step's name, as declared in the policy step table.
+        step: String,
+    },
+    /// The active workflow step ended. The fold requires the name
+    /// to match the active step: transitions pass through "no
+    /// step active" (revoke-before-activate), so a grant is never
+    /// carried across a step boundary by the log's shape.
+    StepEnded {
+        /// The step's name.
+        step: String,
+    },
     /// A message send was proposed to the gate.
     MessageProposed {
         /// Destination name.

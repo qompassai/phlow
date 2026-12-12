@@ -176,6 +176,8 @@ pub fn reason_code(reason: &BlockReason) -> &'static str {
         BlockReason::EffectsExcluded { .. } => "EffectsExcluded",
         BlockReason::AttentionRequired { .. } => "AttentionRequired",
         BlockReason::PolicyMismatch { .. } => "PolicyMismatch",
+        BlockReason::NoActiveStep { .. } => "NoActiveStep",
+        BlockReason::StepScopeDenied { .. } => "StepScopeDenied",
     }
 }
 

@@ -234,10 +234,15 @@ pub fn fold_checkpointed(
         // Resume: fold only the suffix onto the checkpoint label.
         let mut label = cp.fold.label.clone();
         let mut effects: BTreeSet<String> = cp.fold.effects.clone();
+        let mut step: Option<String> = cp.fold.step.clone();
         for event in &log[cp.len..] {
-            apply_event(policy, event, &mut label, &mut effects)?;
+            apply_event(policy, event, &mut label, &mut effects, &mut step)?;
         }
-        let folded = Fold { label, effects };
+        let folded = Fold {
+            label,
+            effects,
+            step,
+        };
         let new_cp = FoldCheckpoint {
             len: log.len(),
             prefix_hash: prefix_hash(log),
@@ -259,8 +264,10 @@ fn apply_event(
     event: &Event,
     label: &mut crate::label::Label,
     effects: &mut BTreeSet<String>,
+    step: &mut Option<String>,
 ) -> Result<(), FlowError> {
     use crate::event::JoinSpec;
+    crate::trajectory::step_transition(policy, step, event)?;
     match event {
         Event::DataRead { delta, .. } => {
             *label = label.join(&policy.resolve_delta(delta)?);

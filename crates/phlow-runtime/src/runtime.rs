@@ -1003,6 +1003,15 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
         if let Err(error) = phlow_mcp::validate_arguments(args, &parameters) {
             return tool_error(error.to_string());
         }
+        // The step seam: note the dispatching role as the gate
+        // session's current step before proposing, so a policy
+        // with a step table bounds this call to the role's
+        // scope. The role is the runtime's own stage —
+        // host-asserted, never model-chosen — and a note failure
+        // fails closed like any other gate failure.
+        if let Err(error) = self.gate_note_step(role) {
+            return tool_error(error);
+        }
         // The provenance gate, when the embedding installed one:
         // the call is proposed to the session trajectory before
         // dispatch, and a successful dispatch is recorded with
@@ -1021,6 +1030,17 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
             }
             Err(error) => tool_error(error.to_string()),
         }
+    }
+
+    /// Note the current workflow step (the dispatching role)
+    /// in the installed gate, if any. With no gate installed
+    /// this is a no-op and the call is exactly as gated as it
+    /// was before this wiring existed.
+    fn gate_note_step(&mut self, role: &str) -> Result<(), String> {
+        let Some(gate) = &mut self.provenance_gate else {
+            return Ok(());
+        };
+        gate.note_step(PROVENANCE_GATE_CALLER, None, role)
     }
 
     /// Propose one call to the installed provenance gate, if any.

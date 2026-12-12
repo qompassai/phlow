@@ -17,6 +17,17 @@
 //! what makes the decision replayable and auditable. The gate sits
 //! outside the agent loop; nothing model-visible can address it.
 //!
+//! A policy may also declare **step scopes** (`[[steps]]` in the
+//! policy text): the tools each named workflow step may call. The
+//! host runtime records step transitions in the log as it advances
+//! the workflow; the fold derives the one active step, and the gate
+//! refuses a call no active step's scope covers — a grant another
+//! step holds cannot be spent here, and no approval clears a step
+//! refusal. Policies without a step table behave exactly as
+//! before: the bounding is opt-in per policy. (The
+//! stepwise-least-privilege model, adapted from SnapClaw; see the
+//! step-scope design record.)
+//!
 //! A block is not a dead end: it carries a machine-readable
 //! [`RemedyPlan`] — sanitize and retry, ask an authority to approve
 //! this one action (approvals never change the label), or run the step
@@ -30,6 +41,7 @@
 //!   match floor, map size).
 //! - [`READER_TOKENS_MAX`]: most tokens in one audience declaration.
 //! - [`POLICY_TOOLS_MAX`]: most tool contracts in one policy.
+//! - [`POLICY_STEPS_MAX`]: most step scopes in one policy.
 //! - [`TOKEN_BYTES_MAX`]: longest accepted reader/group/token string.
 //! - [`MOUNTS_MAX`]: most mounts declared on one surface.
 //! - [`ALLOWLIST_MAX`]: most entries in one mount allowlist.
@@ -63,7 +75,7 @@ pub use interceptor::{
     interceptors_list, mutation_result, sanitizer_descriptor, validation_result,
 };
 pub use label::{Label, LabelDelta, LabelSnapshot, ReaderSet};
-pub use policy::{ArgProvenanceReq, Policy};
+pub use policy::{ArgProvenanceReq, Policy, StepScope};
 pub use provenance::{
     ArgValueProvenance, CorpusEntry, PROVENANCE_ATTENTION_MARK, ProvenanceMap, SourceKind,
     SourceMatch, ValueClass, attention_marks, compute_provenance, excision_candidates,
@@ -89,6 +101,10 @@ pub const READER_TOKENS_MAX: usize = 256;
 
 /// Most tool contracts in one policy.
 pub const POLICY_TOOLS_MAX: usize = 512;
+
+/// Most step scopes in one policy. A workflow that needs more
+/// steps than this is several trajectories, not a longer table.
+pub const POLICY_STEPS_MAX: usize = 64;
 
 /// Longest accepted reader id, group name, or token string, in bytes.
 pub const TOKEN_BYTES_MAX: usize = 128;

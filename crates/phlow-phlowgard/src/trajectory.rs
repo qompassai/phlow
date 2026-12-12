@@ -34,6 +34,11 @@ pub struct Fold {
     pub label: Label,
     /// Every effect string recorded by results and explicit events.
     pub effects: BTreeSet<String>,
+    /// The active workflow step, if any: the step named by the
+    /// latest `StepStarted` not yet closed by its `StepEnded`.
+    /// Derived, never stored — the same log always folds to the
+    /// same active step.
+    pub step: Option<String>,
 }
 
 /// Fold a log under a policy.
@@ -57,7 +62,9 @@ pub fn fold(policy: &Policy, log: &[Event]) -> Result<Fold, FlowError> {
         _ => policy.start_label(),
     };
     let mut effects = BTreeSet::new();
+    let mut step: Option<String> = None;
     for event in log {
+        step_transition(policy, &mut step, event)?;
         match event {
             Event::DataRead { delta, .. } => {
                 label = label.join(&policy.resolve_delta(delta)?);
@@ -87,7 +94,67 @@ pub fn fold(policy: &Policy, log: &[Event]) -> Result<Fold, FlowError> {
             _ => {}
         }
     }
-    Ok(Fold { label, effects })
+    Ok(Fold {
+        label,
+        effects,
+        step,
+    })
+}
+
+/// The step transition one event performs: `StepStarted`
+/// activates its step, `StepEnded` deactivates it, every other
+/// event is step-neutral. Shared by [`fold`] and the
+/// checkpointed fold (in `crate::snapshot`) so both folds agree
+/// on the active step for every log — the battery checks that
+/// agreement mechanically.
+///
+/// The transition rules are the step lifecycle invariants,
+/// enforced here so a violating log fails closed at every fold:
+///
+/// - revoke-before-activate: a step may start only when no step
+///   is active (transitions pass through "no step active");
+/// - an end must name the active step;
+/// - when the policy declares a step table, a started step must
+///   be declared in it.
+///
+/// # Errors
+///
+/// [`FlowError::Policy`] on any violation.
+pub(crate) fn step_transition(
+    policy: &Policy,
+    current: &mut Option<String>,
+    event: &Event,
+) -> Result<(), FlowError> {
+    match event {
+        Event::StepStarted { step } => {
+            if let Some(active) = current.as_deref() {
+                return Err(FlowError::Policy(format!(
+                    "step {step} started while step {active} is active"
+                )));
+            }
+            if policy.has_steps() && policy.step(step).is_none() {
+                return Err(FlowError::Policy(format!(
+                    "step {step} is not declared in the policy step table"
+                )));
+            }
+            *current = Some(step.clone());
+        }
+        Event::StepEnded { step } => match current.as_deref() {
+            Some(active) if active == step.as_str() => *current = None,
+            Some(active) => {
+                return Err(FlowError::Policy(format!(
+                    "step {step} ended while step {active} is active"
+                )));
+            }
+            None => {
+                return Err(FlowError::Policy(format!(
+                    "step {step} ended with no step active"
+                )));
+            }
+        },
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Resolve a [`JoinSpec`] to the label it contributes.
@@ -304,6 +371,38 @@ impl Trajectory {
             }
         }
         Ok(decision)
+    }
+
+    /// Record the start of a workflow step. Host-side only:
+    /// the runtime records step transitions as it advances the
+    /// workflow (at the runtime seam, the step is the
+    /// dispatching role); the agent never asserts its own step.
+    ///
+    /// # Errors
+    ///
+    /// [`FlowError::UnknownName`] if the policy declares a step
+    /// table and `step` is not in it; [`FlowError::LogFull`]
+    /// past the bound.
+    pub fn record_step_started(&mut self, step: &str) -> Result<(), FlowError> {
+        if self.policy.has_steps() && self.policy.step(step).is_none() {
+            return Err(FlowError::UnknownName(step.to_string()));
+        }
+        self.record(Event::StepStarted {
+            step: step.to_string(),
+        })
+    }
+
+    /// Record the end of the active workflow step. The fold
+    /// requires the name to match the active step, so a
+    /// mismatched end fails closed at the next decision.
+    ///
+    /// # Errors
+    ///
+    /// [`FlowError::LogFull`] past the bound.
+    pub fn record_step_ended(&mut self, step: &str) -> Result<(), FlowError> {
+        self.record(Event::StepEnded {
+            step: step.to_string(),
+        })
     }
 
     /// Record a tool result: the contract's delta joins the label
