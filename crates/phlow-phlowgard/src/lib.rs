@@ -78,9 +78,7 @@ pub use interceptor::{
     interceptors_list, mutation_result, sanitizer_descriptor, validation_result,
 };
 pub use label::{Label, LabelDelta, LabelSnapshot, ReaderSet};
-pub use policy::{
-    ArgProvenanceReq, FieldKind, FieldShape, Policy, ResultVerifier, StepScope,
-};
+pub use policy::{ArgProvenanceReq, FieldKind, FieldShape, Policy, ResultVerifier, StepScope};
 pub use provenance::{
     ArgValueProvenance, CorpusEntry, PROVENANCE_ATTENTION_MARK, ProvenanceMap, SourceKind,
     SourceMatch, ValueClass, attention_marks, compute_provenance, excision_candidates,

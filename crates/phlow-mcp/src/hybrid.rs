@@ -447,6 +447,14 @@ impl HybridGate {
                     return Err(RecordError::Gate(format!("phlowgard: {error}")));
                 }
             }
+            if let Some(recorder) = &inner.recorder {
+                recorder.record_execution_last(
+                    "mcp",
+                    &inner.run_id,
+                    &key.binding,
+                    ExecOutcome::Recorded,
+                );
+            }
         }
         let mut inner = self.lock();
         if let Some(corpus) = inner.corpora.get_mut(&key) {

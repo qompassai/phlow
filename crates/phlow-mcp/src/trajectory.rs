@@ -707,6 +707,14 @@ impl TrajectoryGate {
                 return Err(RecordError::Gate(format!("phlowgard: {error}")));
             }
         }
+        if let Some(recorder) = &self.recorder {
+            recorder.record_execution_last(
+                "mcp",
+                &self.run_id,
+                &session_id(&key),
+                ExecOutcome::Recorded,
+            );
+        }
         if let Some(session) = self.sessions.get_mut(&key) {
             // Best-effort by the contract above: the note's
             // refusal (bounds) is the designed outcome for an
