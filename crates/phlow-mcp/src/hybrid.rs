@@ -441,6 +441,14 @@ impl HybridGate {
             match session.record_tool_result_with_content(tool, digest, output) {
                 Ok(_) => {}
                 Err(VerifiedRecordError::Failed(failure)) => {
+                    if let Some(recorder) = &inner.recorder {
+                        recorder.record_execution_last(
+                            "mcp",
+                            &inner.run_id,
+                            &key.binding,
+                            ExecOutcome::Rejected,
+                        );
+                    }
                     return Err(RecordError::Verification(failure));
                 }
                 Err(VerifiedRecordError::Flow(error)) => {

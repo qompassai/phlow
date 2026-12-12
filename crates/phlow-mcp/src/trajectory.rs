@@ -701,6 +701,14 @@ impl TrajectoryGate {
         {
             Ok(_) => {}
             Err(VerifiedRecordError::Failed(failure)) => {
+                if let Some(recorder) = &self.recorder {
+                    recorder.record_execution_last(
+                        "mcp",
+                        &self.run_id,
+                        &session_id(&key),
+                        ExecOutcome::Rejected,
+                    );
+                }
                 return Err(RecordError::Verification(failure));
             }
             Err(VerifiedRecordError::Flow(error)) => {

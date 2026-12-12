@@ -441,6 +441,14 @@ pub enum ExecOutcome {
     /// The call was allowed (or proposed) and execution failed,
     /// or the gate itself errored before a decision.
     Failed,
+    /// The call executed and produced a result, but the
+    /// contract's declared result verification rejected it: the
+    /// result was withheld and never entered the trajectory.
+    /// Distinct from `Failed` (Owner ruling 2026-12-12): an
+    /// execution failure and a verification rejection are
+    /// different facts about a call, and the corpus does not
+    /// collapse one into the other.
+    Rejected,
 }
 
 impl ExecOutcome {
@@ -452,6 +460,7 @@ impl ExecOutcome {
             ExecOutcome::NotRecorded => "not_recorded",
             ExecOutcome::Blocked => "blocked",
             ExecOutcome::Failed => "failed",
+            ExecOutcome::Rejected => "rejected",
         }
     }
 
