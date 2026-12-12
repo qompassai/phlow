@@ -530,6 +530,51 @@ impl<R: McpRuntime + Send + 'static> ServerHandler for PhlowHandler<R> {
         Ok(result)
     }
 
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        Ok(ListResourcesResult {
+            resources: vec![crate::app::board_resource()],
+            ..Default::default()
+        })
+    }
+
+    /// Render the Apps board at read time from the server's live
+    /// state. Any other URI is a typed refusal (`-32602`, naming
+    /// the URI); a URI-less read never reaches here — the era
+    /// guard refuses it first (see `crate::guard`).
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ReadResourceResponse, ErrorData> {
+        if request.uri != crate::app::BOARD_URI {
+            return Err(ErrorData::invalid_params(
+                format!("unknown resource: {}", request.uri),
+                None,
+            ));
+        }
+        let payload = {
+            let mut server = self
+                .server
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            server.workflow_board()
+        };
+        let html = crate::app::render_board(&payload);
+        Ok(
+            ReadResourceResult::new(vec![ResourceContents::TextResourceContents {
+                uri: crate::app::BOARD_URI.to_string(),
+                mime_type: Some(crate::app::APP_MIME_TYPE.to_string()),
+                text: html,
+                meta: Some(crate::app::resource_ui_meta()),
+            }])
+            .into(),
+        )
+    }
+
     /// Tool failures stay MCP `isError` results (never RPC
     /// errors), with the hand-rolled payloads: ASCII-escaped JSON
     /// text (json_ascii bytes, GAP-3 (i)) + `structuredContent`.
