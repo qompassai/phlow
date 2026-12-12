@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "phlow": {
+      "command": "/opt/phlow/bin/phlow",
+      "args": [
+        "serve"
+      ]
+    }
+  }
+}
