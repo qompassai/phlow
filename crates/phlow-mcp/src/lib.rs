@@ -12,7 +12,9 @@
 //!   clients that declare it back.
 //! * **Client** — [`McpClient`] spawns a configured MCP server
 //!   over stdio and calls its tools, likewise modern-only, on
-//!   rmcp's client.
+//!   rmcp's client. With a responder installed it also answers
+//!   `elicitation/create` under phlowgard governance
+//!   ([`elicit`]).
 //!
 //! The shared rigour: one frame-size bound enforced at both
 //! edges, errors that name what failed and nothing more, and a
@@ -23,6 +25,7 @@
 //! protocol JSON on the server side.
 
 pub mod client;
+pub mod elicit;
 pub mod error;
 pub mod guard;
 pub mod handler;
@@ -38,6 +41,11 @@ pub mod trajectory;
 
 pub use client::{
     ClientError, FRAME_BYTES_MAX, McpClient, McpServerConfig, load_profile, parse_profile,
+};
+pub use elicit::{
+    DeclineResponder, ElicitationAnswer, ElicitationPresenter, ElicitationPrompt,
+    ElicitationResponder, FormElicitation, GovernedResponder, PresenterOutcome, UrlElicitation,
+    validate_form_content,
 };
 pub use error::{McpError, RuntimeError};
 pub use guard::{GuardAction, classify};

@@ -23,20 +23,32 @@
 //! at 2026-07-28 is a negotiation error, never a silent downgrade
 //! (the fleet's servers are all modern-only; fathom, this
 //! client's named consumer target, migrated first).
+//!
+//! Elicitation (audit §13, Owner ruling 2026-12-12): the
+//! client can answer `elicitation/create` when the caller
+//! installs a responder through
+//! [`McpClient::connect_with_responder`] — see [`crate::elicit`]
+//! for the governed pipeline. Plain [`McpClient::connect`]
+//! installs none and advertises no elicitation capability; its
+//! wire behaviour is exactly what it was before the capability
+//! existed.
 
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rmcp::RoleClient;
 use rmcp::model::{
     CallToolRequest, CallToolRequestParams, ClientCapabilities, ClientConfig, ClientRequest,
-    CustomRequest, Implementation, ListToolsRequest, ProtocolVersion,
+    CustomRequest, ElicitationCapability, FormElicitationCapability, Implementation,
+    ListToolsRequest, ProtocolVersion, UrlElicitationCapability,
 };
 use rmcp::service::{ClientInitializeError, PeerRequestOptions, RunningService, ServiceError};
 use rmcp::transport::TokioChildProcess;
 use serde_json::{Value, json};
 
+use crate::elicit::{ElicitationResponder, ElicitingClientHandler};
 use crate::protocol::MODERN_PROTOCOL_VERSION;
 
 /// Largest single result the client will hand back, serialized
@@ -293,7 +305,7 @@ fn check_result_size(value: &Value) -> Result<(), ClientError> {
 /// A live stdio session with one MCP server.
 pub struct McpClient {
     runtime: Option<tokio::runtime::Runtime>,
-    service: Option<RunningService<RoleClient, ClientConfig>>,
+    service: Option<RunningService<RoleClient, ElicitingClientHandler>>,
     /// The protocol version in force (the modern era this client
     /// discovered the server at).
     pub negotiated_version: String,
@@ -303,7 +315,31 @@ pub struct McpClient {
 
 impl McpClient {
     /// Spawn the server and discover it at the modern era.
+    /// No elicitation responder is installed: the client does
+    /// not advertise the elicitation capability, and a server
+    /// that asks anyway is declined by the handler's default.
     pub fn connect(config: &McpServerConfig, client_name: &str) -> Result<McpClient, ClientError> {
+        McpClient::connect_inner(config, client_name, None)
+    }
+
+    /// Spawn the server and discover it at the modern era,
+    /// with an elicitation responder installed: the client
+    /// advertises form + URL elicitation support, and every
+    /// `elicitation/create` the server sends is answered by
+    /// `responder` (the governed pipeline in [`crate::elicit`]).
+    pub fn connect_with_responder(
+        config: &McpServerConfig,
+        client_name: &str,
+        responder: Arc<dyn ElicitationResponder>,
+    ) -> Result<McpClient, ClientError> {
+        McpClient::connect_inner(config, client_name, Some(responder))
+    }
+
+    fn connect_inner(
+        config: &McpServerConfig,
+        client_name: &str,
+        responder: Option<Arc<dyn ElicitationResponder>>,
+    ) -> Result<McpClient, ClientError> {
         let mut command = tokio::process::Command::new(&config.command);
         command.args(&config.args);
         for (key, value) in &config.env {
@@ -323,9 +359,25 @@ impl McpClient {
                 .spawn()
                 .map_err(|e| ClientError::Spawn(format!("{}: {e}", config.command)))?
         };
-        let handler = ClientConfig::new(
-            ClientCapabilities::default(),
-            Implementation::new(client_name, env!("CARGO_PKG_VERSION")),
+        // Capabilities are the plain default unless a
+        // responder is installed; a responder advertises form
+        // (with schema validation — the responder validates
+        // before accepting) and URL elicitation support.
+        let mut capabilities = ClientCapabilities::default();
+        if responder.is_some() {
+            capabilities.elicitation = Some(
+                ElicitationCapability::new()
+                    .with_form(FormElicitationCapability::new().with_schema_validation(true))
+                    .with_url(UrlElicitationCapability::new()),
+            );
+        }
+        let handler = ElicitingClientHandler::new(
+            ClientConfig::new(
+                capabilities,
+                Implementation::new(client_name, env!("CARGO_PKG_VERSION")),
+            ),
+            responder,
+            config.name.clone(),
         );
         let service = runtime.block_on(async {
             use rmcp::service::ClientServiceExt;
