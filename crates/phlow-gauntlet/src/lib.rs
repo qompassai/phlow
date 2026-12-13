@@ -38,6 +38,7 @@ pub mod session_find;
 pub mod skill_sync;
 pub mod skillopt;
 pub mod state_machine;
+pub mod task_record;
 pub mod tasks;
 pub mod trace;
 pub mod wire;

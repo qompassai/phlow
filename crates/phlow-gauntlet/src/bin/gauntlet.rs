@@ -11,6 +11,12 @@
 //! gauntlet verify-claims <ledger.json>
 //! ```
 //!
+//! With `--report-dir`, `run` and `run-all` also persist one JSON
+//! record per executed task at `<report-dir>/tasks/<task-id>.json`,
+//! each carrying the run's dispatch attribution (see
+//! `phlow_gauntlet::task_record`). A record that cannot be
+//! persisted fails the run closed, like the summary write below.
+//!
 //! `--clean` (on `run`/`run-all` only): when every task passes, `work_dir`
 //! is removed; when anything fails — or the run itself errors — `work_dir`
 //! is kept and its absolute path is printed for forensics.
@@ -22,6 +28,7 @@
 //! external CLI framework. Unknown flags are rejected, never ignored.
 
 use phlow_gauntlet::tasks::TaskEntry;
+use phlow_gauntlet::task_record::{persist_task_record, DispatchRecord};
 use phlow_gauntlet::{Ctx, GauntletError, TaskOutcome, TaskReport, bound_evidence, tasks, trace};
 use serde_json::{Map, Value};
 use std::path::PathBuf;
@@ -282,6 +289,24 @@ fn report_json(r: &TaskReport) -> String {
     Value::Object(m).to_string()
 }
 
+/// Persist the per-task JSON record when the run was given a
+/// report directory (see `phlow_gauntlet::task_record`). Returns
+/// false — after naming the failure — when the write failed: a
+/// record that cannot be persisted fails the run closed, the
+/// same posture as the summary write in `run-all`.
+fn persist_if_asked(opts: &Opts, report: &TaskReport, dispatch: &DispatchRecord) -> bool {
+    let Some(dir) = &opts.report_dir else {
+        return true;
+    };
+    match persist_task_record(&dir.join("tasks"), report, dispatch) {
+        Ok(_) => true,
+        Err(e) => {
+            eprintln!("gauntlet: cannot write task record for {}: {e}", report.id);
+            false
+        }
+    }
+}
+
 fn cmd_list() -> ExitCode {
     let mut unwired = 0;
     for id in tasks::TASK_IDS {
@@ -315,6 +340,7 @@ fn cmd_run(id: &str, opts: &Opts) -> ExitCode {
                 .unwrap_or(ExitCode::from(2));
         }
     };
+    let dispatch = DispatchRecord::from_env();
     let trace_path = match install_trace_recorder(opts) {
         Ok(path) => path,
         Err(error) => {
@@ -327,6 +353,10 @@ fn cmd_run(id: &str, opts: &Opts) -> ExitCode {
         Ok(report) => {
             let passed = report.passed();
             println!("{}", report_json(&report));
+            if !persist_if_asked(opts, &report, &dispatch) {
+                return clean_work_dir(opts, &ctx.work_dir, false)
+                    .unwrap_or(ExitCode::from(2));
+            }
             (
                 if passed {
                     ExitCode::SUCCESS
@@ -356,6 +386,7 @@ fn cmd_run_all(opts: &Opts) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let dispatch = DispatchRecord::from_env();
     let trace_path = match install_trace_recorder(opts) {
         Ok(path) => path,
         Err(error) => {
@@ -375,6 +406,10 @@ fn cmd_run_all(opts: &Opts) -> ExitCode {
                 // One JSON object per line: streaming, bounded memory.
                 println!("{}", report_json(&report));
                 reports.push(report_json(&report));
+                if !persist_if_asked(opts, &report, &dispatch) {
+                    return clean_work_dir(opts, &ctx.work_dir, false)
+                        .unwrap_or(ExitCode::from(2));
+                }
             }
             Err(e) => {
                 eprintln!("gauntlet: task {id}: {e}");
