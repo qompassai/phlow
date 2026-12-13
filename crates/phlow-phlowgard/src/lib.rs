@@ -27,6 +27,13 @@
 //! before: the bounding is opt-in per policy. (The
 //! stepwise-least-privilege model, adapted from SnapClaw; see the
 //! step-scope design record.)
+//! A policy may also opt into the **label plane** (`[labels]` in
+//! the policy text): every trajectory then folds a
+//! [`carried::CarriedLabel`] beside its label — provenance,
+//! capability, and a conservative taint floor — and `decide()`
+//! intersects the label leg with the policy and step legs for
+//! message-derived actions (R-REQ). A policy that does not opt
+//! in behaves exactly as before. (The AGENTGUARD design record.)
 //!
 //! A block is not a dead end: it carries a machine-readable
 //! [`RemedyPlan`] — sanitize and retry, ask an authority to approve
@@ -44,6 +51,9 @@
 //! - [`POLICY_STEPS_MAX`]: most step scopes in one policy.
 //! - [`VERIFIERS_MAX`]: most result verifiers on one contract.
 //! - [`VERIFIER_FIELDS_MAX`]: most fields in one `fields` verifier.
+//! - [`PROVENANCE_SOURCES_MAX`]: most provenance sources a carried
+//!   label records before truncation.
+//! - [`LABELS_MAP_MAX`]: most entries in one `[labels]` map.
 //! - [`TOKEN_BYTES_MAX`]: longest accepted reader/group/token string.
 //! - [`MOUNTS_MAX`]: most mounts declared on one surface.
 //! - [`ALLOWLIST_MAX`]: most entries in one mount allowlist.
@@ -55,6 +65,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod carried;
 pub mod error;
 pub mod event;
 pub mod gate;
@@ -109,6 +120,16 @@ pub const POLICY_TOOLS_MAX: usize = 512;
 /// Most step scopes in one policy. A workflow that needs more
 /// steps than this is several trajectories, not a longer table.
 pub const POLICY_STEPS_MAX: usize = 64;
+
+/// Most provenance sources a carried label records before the
+/// set truncates (the AGENTGUARD design's
+/// PROVENANCE_SOURCES_MAX). Truncation is recorded on the label
+/// and costs floor standing — losing lineage evidence never
+/// saves enforcement standing.
+pub const PROVENANCE_SOURCES_MAX: usize = 32;
+
+/// Most entries in one `[labels]` map (ceilings or priors).
+pub const LABELS_MAP_MAX: usize = 64;
 
 /// Longest accepted reader id, group name, or token string, in bytes.
 pub const TOKEN_BYTES_MAX: usize = 128;

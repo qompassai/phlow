@@ -28,9 +28,10 @@ use sha2::{Digest, Sha256};
 
 use crate::error::FlowError;
 use crate::label::{Label, LabelDelta, LabelSnapshot, ReaderSet};
+use crate::carried::{CapabilitySet, TaintFloor};
 use crate::{
-    POLICY_STEPS_MAX, POLICY_TOOLS_MAX, READER_TOKENS_MAX, TOKEN_BYTES_MAX, VERIFIER_FIELDS_MAX,
-    VERIFIERS_MAX,
+    LABELS_MAP_MAX, POLICY_STEPS_MAX, POLICY_TOOLS_MAX, READER_TOKENS_MAX, TOKEN_BYTES_MAX,
+    VERIFIER_FIELDS_MAX, VERIFIERS_MAX,
 };
 
 /// Deepest audience-token expansion chain (group → group → …).
@@ -65,6 +66,8 @@ struct PolicyToml {
     authorities: Vec<Authority>,
     #[serde(default)]
     steps: Vec<StepScope>,
+    #[serde(default)]
+    labels: LabelsToml,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -128,6 +131,11 @@ pub struct ToolContract {
     /// pre-verification behaviour.
     #[serde(default)]
     pub verifies: Vec<ResultVerifier>,
+    /// The effect class this tool's actions belong to, for the
+    /// label plane's per-class taint ceilings. Absent: the tool
+    /// falls back to the policy's default ceiling.
+    #[serde(default)]
+    pub effect_class: Option<String>,
 }
 
 /// A deterministic check over a tool's *returned content*,
@@ -316,6 +324,11 @@ pub struct Requires {
     /// values (default `any`: recorded, not enforced).
     #[serde(default)]
     pub arg_provenance: ArgProvenanceReq,
+    /// Capability tokens a message-derived call to this tool
+    /// requires in its carried label (R-REQ). Empty (the
+    /// default): the required set is the tool's own name.
+    #[serde(default)]
+    pub caps: Vec<String>,
 }
 
 /// A named message destination: who reads it, and the least trust a
@@ -453,6 +466,37 @@ impl Sanitizer {
     }
 }
 
+/// The `[labels]` section: the AGENTGUARD label plane's policy
+/// surface. Absent (the default), the plane is inert — carried
+/// labels fold but the gate never reads them, and existing
+/// policies behave exactly as before. Present with
+/// `enforce = false`, labels are derived and folded only.
+/// Present with `enforce = true`, `decide()` applies R-REQ to
+/// message-derived actions.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LabelsToml {
+    /// Enforce R-REQ at `decide()` (default false).
+    #[serde(default)]
+    enforce: bool,
+    /// The static capability grant: tool names and effect-class
+    /// tokens every flow starts from and every join intersects
+    /// with.
+    #[serde(default)]
+    grant: Vec<String>,
+    /// The default taint ceiling: a message-derived action is
+    /// refused when the deriving lineage's floor reaches it.
+    #[serde(default)]
+    default_ceiling: Option<String>,
+    /// Per-effect-class ceilings, overriding the default.
+    #[serde(default)]
+    ceilings: BTreeMap<String, String>,
+    /// Per-source-id ingress floor priors, overriding the class
+    /// defaults.
+    #[serde(default)]
+    priors: BTreeMap<String, String>,
+}
+
 // ---------------------------------------------------------------------
 // The validated policy.
 
@@ -472,6 +516,11 @@ pub struct Policy {
     sanitizers: Vec<Sanitizer>,
     authorities: Vec<Authority>,
     steps: BTreeMap<String, StepScope>,
+    labels_enforce: bool,
+    labels_grant: CapabilitySet,
+    labels_default_ceiling: Option<TaintFloor>,
+    labels_ceilings: BTreeMap<String, TaintFloor>,
+    labels_priors: BTreeMap<String, TaintFloor>,
 }
 
 impl Policy {
@@ -519,6 +568,17 @@ impl Policy {
         let mut tools = BTreeMap::new();
         for contract in parsed.tools {
             check_token(&contract.name, "tool name")?;
+            if let Some(class) = &contract.effect_class {
+                check_token(class, "tool effect class")?;
+            }
+            if contract.requires.caps.len() > READER_TOKENS_MAX {
+                return Err(FlowError::Policy(format!(
+                    "tool {} declares {} required caps; the bound is {READER_TOKENS_MAX}",
+                    contract.name,
+                    contract.requires.caps.len()
+                )));
+            }
+            check_tokens(&contract.requires.caps, "required cap")?;
             if tools.insert(contract.name.clone(), contract).is_some() {
                 return Err(FlowError::Policy("duplicate tool contract".to_string()));
             }
@@ -570,6 +630,48 @@ impl Policy {
                 return Err(FlowError::Policy("duplicate source".to_string()));
             }
         }
+        // The label plane's surface: floor names resolve at
+        // load, so a typo fails here, never mid-decision.
+        if parsed.labels.ceilings.len() > LABELS_MAP_MAX {
+            return Err(FlowError::Policy(format!(
+                "policy declares {} label ceilings; the bound is {LABELS_MAP_MAX}",
+                parsed.labels.ceilings.len()
+            )));
+        }
+        let mut labels_ceilings = BTreeMap::new();
+        for (class, name) in &parsed.labels.ceilings {
+            check_token(class, "labels ceiling class")?;
+            labels_ceilings.insert(class.clone(), parse_floor(name, "labels ceiling")?);
+        }
+        if parsed.labels.priors.len() > LABELS_MAP_MAX {
+            return Err(FlowError::Policy(format!(
+                "policy declares {} label priors; the bound is {LABELS_MAP_MAX}",
+                parsed.labels.priors.len()
+            )));
+        }
+        let mut labels_priors = BTreeMap::new();
+        for (source, name) in &parsed.labels.priors {
+            if source.len() > TOKEN_BYTES_MAX {
+                return Err(FlowError::Policy(format!(
+                    "labels prior source {source:?} exceeds {TOKEN_BYTES_MAX} bytes"
+                )));
+            }
+            labels_priors.insert(source.clone(), parse_floor(name, "labels prior")?);
+        }
+        let labels_default_ceiling = match &parsed.labels.default_ceiling {
+            Some(name) => Some(parse_floor(name, "labels default ceiling")?),
+            None => None,
+        };
+        if parsed.labels.grant.len() > READER_TOKENS_MAX {
+            return Err(FlowError::Policy(format!(
+                "policy grants {} caps; the bound is {READER_TOKENS_MAX}",
+                parsed.labels.grant.len()
+            )));
+        }
+        check_tokens(&parsed.labels.grant, "labels grant token")?;
+        let labels_grant = CapabilitySet::from_names(&parsed.labels.grant);
+        let labels_enforce = parsed.labels.enforce;
+
         let mut fingerprint_hasher = Sha256::new();
         fingerprint_hasher.update(text.as_bytes());
         let fingerprint = format!("{:x}", fingerprint_hasher.finalize());
@@ -592,6 +694,11 @@ impl Policy {
             sanitizers: parsed.sanitizers,
             authorities: parsed.authorities,
             steps,
+            labels_enforce,
+            labels_grant,
+            labels_default_ceiling,
+            labels_ceilings,
+            labels_priors,
         };
 
         // The trajectory start label: policy-declared, or the top
@@ -611,6 +718,85 @@ impl Policy {
 
         policy.validate()?;
         Ok(policy)
+    }
+
+    /// Is the label plane enforcing for this policy (the policy
+    /// opted in with `[labels] enforce = true`)? When false the
+    /// gate never reads the carried label: decisions are exactly
+    /// the pre-plane decisions.
+    pub fn labels_enforced(&self) -> bool {
+        self.labels_enforce
+    }
+
+    /// The static capability grant: the ceiling every flow's
+    /// carried label starts from and every join intersects with.
+    pub fn labels_grant(&self) -> &CapabilitySet {
+        &self.labels_grant
+    }
+
+    /// The taint ceiling for an effect class: the class ceiling
+    /// if one is declared, else the default ceiling, else none
+    /// (no floor leg for that class).
+    pub fn floor_ceiling(&self, effect_class: Option<&str>) -> Option<TaintFloor> {
+        match effect_class {
+            Some(class) => self
+                .labels_ceilings
+                .get(class)
+                .copied()
+                .or(self.labels_default_ceiling),
+            None => self.labels_default_ceiling,
+        }
+    }
+
+    /// The capability set a message-derived call under
+    /// `contract` requires (R-REQ): the contract's declared
+    /// `requires.caps`, or the tool's own name when none is
+    /// declared.
+    pub fn required_caps(&self, contract: &ToolContract) -> CapabilitySet {
+        if contract.requires.caps.is_empty() {
+            CapabilitySet::from_names(&[contract.name.clone()])
+        } else {
+            CapabilitySet::from_names(&contract.requires.caps)
+        }
+    }
+
+    /// The ingress floor prior for a source id or sender name: a
+    /// declared `[labels.priors]` entry wins; otherwise the
+    /// class default from the id's namespace; otherwise `Clean`
+    /// for a bare in-process sender name, `Observed` for a
+    /// declared bare-named source, and `Suspect` for anything
+    /// unrecognised (fail closed: unknown ingress is not clean
+    /// ingress).
+    pub fn ingress_prior(&self, id: &str, is_sender: bool) -> TaintFloor {
+        if let Some(prior) = self.labels_priors.get(id) {
+            return *prior;
+        }
+        match id.split(':').next() {
+            Some("file") | Some("tool") => TaintFloor::Observed,
+            Some("external") | Some("peer") | Some("mcp") => TaintFloor::Suspect,
+            Some("agent") | Some("operator") | Some("user") => TaintFloor::Clean,
+            _ if !id.contains(':') && is_sender => TaintFloor::Clean,
+            _ if !id.contains(':') && self.sources.contains_key(id) => TaintFloor::Observed,
+            _ => TaintFloor::Suspect,
+        }
+    }
+
+    /// The ingress grant for a message sender: agent-class
+    /// senders (in-process agent ids, the `agent:`/`operator`/
+    /// `user:` namespaces) relay under the policy grant; every
+    /// other sender class is content ingress and grants nothing.
+    /// A name the policy declares as a *source* is a content
+    /// channel, never an agent, whatever its shape.
+    pub fn sender_grant(&self, from: &str) -> CapabilitySet {
+        let agent_class = !from.contains(':')
+            || from.starts_with("agent:")
+            || from.starts_with("operator")
+            || from.starts_with("user:");
+        if agent_class && !self.sources.contains_key(from) {
+            self.labels_grant.clone()
+        } else {
+            CapabilitySet::empty()
+        }
     }
 
     fn validate(&self) -> Result<(), FlowError> {
@@ -911,6 +1097,12 @@ impl Requires {
             trust: self.trust.clone(),
         }
     }
+}
+
+/// Parse a taint-floor name from policy text.
+fn parse_floor(name: &str, what: &str) -> Result<TaintFloor, FlowError> {
+    TaintFloor::from_name(name)
+        .ok_or_else(|| FlowError::Policy(format!("{what}: unknown taint floor {name:?}")))
 }
 
 fn check_token(token: &str, what: &str) -> Result<(), FlowError> {

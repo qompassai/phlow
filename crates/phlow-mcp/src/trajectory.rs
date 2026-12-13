@@ -791,6 +791,21 @@ fn reason_text(reason: &BlockReason) -> String {
         BlockReason::StepScopeDenied { step, tool } => {
             format!("tool {tool} is outside the active step {step}'s scope")
         }
+        BlockReason::CapabilityDenied { missing } => {
+            format!(
+                "the carried label does not hold the required capabilities: {}",
+                missing.join(", ")
+            )
+        }
+        BlockReason::TaintFloorExceeded {
+            have,
+            ceiling,
+            effect_class,
+        } => {
+            format!(
+                "the deriving lineage's taint floor is {have}, reaching the {ceiling} ceiling for {effect_class} actions"
+            )
+        }
         BlockReason::PolicyMismatch { detail } => detail.clone(),
     }
 }

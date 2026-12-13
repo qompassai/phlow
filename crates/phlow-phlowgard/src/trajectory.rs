@@ -23,6 +23,7 @@ use crate::EVENTS_MAX;
 use crate::error::FlowError;
 use crate::event::{Event, JoinSpec, ProposedAction};
 use crate::gate::{Decision, action_digest, decide};
+use crate::carried::{CapabilitySet, CarriedLabel, TaintFloor};
 use crate::label::{Label, LabelSnapshot};
 use crate::policy::Policy;
 use crate::verify::{VerifiedRecordError, verify_result};
@@ -40,6 +41,10 @@ pub struct Fold {
     /// Derived, never stored — the same log always folds to the
     /// same active step.
     pub step: Option<String>,
+    /// The carried label (AGENTGUARD label plane): provenance,
+    /// capability, and taint floor, folded from the same log by
+    /// the same rules in both folds.
+    pub carried: CarriedLabel,
 }
 
 /// Fold a log under a policy.
@@ -64,8 +69,10 @@ pub fn fold(policy: &Policy, log: &[Event]) -> Result<Fold, FlowError> {
     };
     let mut effects = BTreeSet::new();
     let mut step: Option<String> = None;
+    let mut carried = CarriedLabel::start(label.clone(), policy.labels_grant());
     for event in log {
         step_transition(policy, &mut step, event)?;
+        carried = carried_transition(policy, &carried, event);
         match event {
             Event::DataRead { delta, .. } => {
                 label = label.join(&policy.resolve_delta(delta)?);
@@ -99,7 +106,64 @@ pub fn fold(policy: &Policy, log: &[Event]) -> Result<Fold, FlowError> {
         label,
         effects,
         step,
+        carried,
     })
+}
+
+/// Advance the carried label over one event: the label plane's
+/// fold rule, shared by [`fold`] and the checkpointed fold (in
+/// `crate::snapshot`) exactly as [`step_transition`] is, so both
+/// folds agree on the carried label for every log. Only
+/// ingress-shaped events move it:
+///
+/// - a data read is content ingress: the source joins the
+///   provenance, caps narrow to the empty content grant, the
+///   floor rises to the source's ingress prior;
+/// - a message received is ingress from its sender: same shape,
+///   with the sender-class grant (agent-class senders relay
+///   under the policy grant; every other class grants nothing);
+/// - a tool result is content ingress from the tool;
+/// - a sub-agent result adds the child to the provenance and
+///   otherwise leaves the label's authority untouched (the
+///   child's own components ride its snapshot from Phase 2 on;
+///   Phase 1 folds the sensitivity leg from the snapshot as it
+///   always has).
+///
+/// Everything else — proposals, decisions, approvals, steps,
+/// sanitizer armings — leaves the carried label untouched:
+/// approvals declassify through the gate's live-approval pass
+/// for one action, never by editing lineage, and a sanitizer's
+/// floor declassification arrives with the sanitizer surface
+/// that declares it (a later phase; until then the fold is
+/// stricter than the floor rule requires, never looser).
+pub(crate) fn carried_transition(
+    policy: &Policy,
+    current: &CarriedLabel,
+    event: &Event,
+) -> CarriedLabel {
+    match event {
+        Event::DataRead { source, .. } => current.join_ingress(
+            source,
+            &CapabilitySet::empty(),
+            policy.ingress_prior(source, false),
+        ),
+        Event::MessageReceived { from, .. } => current.join_ingress(
+            from,
+            &policy.sender_grant(from),
+            policy.ingress_prior(from, true),
+        ),
+        Event::ToolResult { tool, .. } => current.join_ingress(
+            &format!("tool:{tool}"),
+            &CapabilitySet::empty(),
+            TaintFloor::Observed,
+        ),
+        Event::SubagentResult { child, .. } => current.join_ingress(
+            &format!("agent:{child}"),
+            policy.labels_grant(),
+            TaintFloor::Clean,
+        ),
+        _ => current.clone(),
+    }
 }
 
 /// The step transition one event performs: `StepStarted`

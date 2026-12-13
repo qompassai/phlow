@@ -48,6 +48,7 @@ use sha2::{Digest, Sha256};
 use crate::ATTENTION_BLOCKED;
 use crate::error::FlowError;
 use crate::event::{Event, ProposedAction};
+use crate::carried::{CapabilitySet, TaintFloor};
 use crate::label::{Label, ReaderSet};
 use crate::policy::{Policy, Sanitizer, SanitizerKind, ToolContract};
 use crate::trajectory::fold;
@@ -126,6 +127,27 @@ pub enum BlockReason {
         step: String,
         /// The tool outside its scope.
         tool: String,
+    },
+    /// R-REQ (label plane): the action is message-derived and
+    /// the carried label does not hold every capability the
+    /// action requires. Clearable by a live approval — the
+    /// human gate is R-REQ's declassification route.
+    CapabilityDenied {
+        /// The capability tokens the carried label lacks,
+        /// sorted.
+        missing: Vec<String>,
+    },
+    /// R-REQ (label plane): the deriving lineage's taint floor
+    /// reaches the policy's ceiling for the action's effect
+    /// class. Clearable by a live approval, like the above.
+    TaintFloorExceeded {
+        /// The folded floor (its policy-text name).
+        have: String,
+        /// The ceiling it reached (its policy-text name).
+        ceiling: String,
+        /// The effect class the ceiling was resolved under
+        /// ("default" when the tool declares none).
+        effect_class: String,
     },
     /// The destination is not declared in policy.
     NoDestination {
@@ -346,7 +368,7 @@ fn decide_tool(
             label
         }
     };
-    let mut reasons = check_tool(policy, folded, contract, &base_label, &effective_args);
+    let mut reasons = check_tool(policy, log, folded, contract, &base_label, &effective_args, &digest);
     if reasons.is_empty() {
         return allow(digest, base_label, contract, None);
     }
@@ -384,10 +406,12 @@ fn decide_tool(
 /// against an already-computed send label and effective arguments.
 fn check_tool(
     policy: &Policy,
+    log: &[Event],
     folded: &crate::trajectory::Fold,
     contract: &ToolContract,
     send_label: &Label,
     args: &serde_json::Value,
+    digest: &str,
 ) -> Vec<BlockReason> {
     let mut reasons = Vec::new();
     // Audience.
@@ -445,7 +469,76 @@ fn check_tool(
             marks: contract.requires.attention.clone(),
         });
     }
+    // The label leg (AGENTGUARD R-REQ), only for opted-in
+    // policies. It runs inside check_tool so its reasons compose
+    // with the audience/trust/effects reasons, clear through the
+    // same live-approval pass (the human gate is R-REQ's remedy),
+    // and intersect with the step leg — which has already
+    // refused, structurally, if the active step does not cover
+    // this tool. Neither leg widens the other.
+    if policy.labels_enforced() && action_is_derived(log, folded, digest) {
+        let required = policy.required_caps(contract);
+        if !folded.carried.satisfies(&required) {
+            reasons.push(BlockReason::CapabilityDenied {
+                missing: folded.carried.caps.missing(&required),
+            });
+        }
+        if let Some(ceiling) = policy.floor_ceiling(contract.effect_class.as_deref())
+            && folded.carried.floor >= ceiling
+        {
+            reasons.push(BlockReason::TaintFloorExceeded {
+                have: folded.carried.floor.name().to_string(),
+                ceiling: ceiling.name().to_string(),
+                effect_class: contract
+                    .effect_class
+                    .clone()
+                    .unwrap_or_else(|| "default".to_string()),
+            });
+        }
+    }
     reasons
+}
+
+/// Is this action message-derived (AGENTGUARD design §4.2)? Two
+/// tiers, in order. If the log already carries a provenance map
+/// for this action's digest — the dispatcher re-check, after the
+/// surface's provenance step recorded one — the map decides: the
+/// action is derived when any argument value is response-supplied
+/// or unattributed, or the map was truncated (its evidence is
+/// incomplete, so the conservative reading governs). With no map
+/// yet — a fresh proposal's first decision — the design's
+/// conservative flow-level fallback applies: the input set is
+/// everything the flow has taken in, so the action is derived
+/// when the fold has recorded any ingress at all.
+fn action_is_derived(log: &[Event], folded: &crate::trajectory::Fold, digest: &str) -> bool {
+    let mut recorded: Option<&crate::provenance::ProvenanceMap> = None;
+    for event in log {
+        if let Event::ToolProvenance {
+            digest: recorded_digest,
+            map,
+            ..
+        } = event
+            && recorded_digest == digest
+        {
+            recorded = Some(map);
+        }
+    }
+    match recorded {
+        Some(map) => {
+            map.truncated
+                || map.values.iter().any(|value| {
+                    matches!(
+                        value.class,
+                        crate::provenance::ValueClass::ResponseSupplied
+                            | crate::provenance::ValueClass::Unattributed
+                    )
+                })
+        }
+        None => {
+            !folded.carried.provenance.sources.is_empty()
+                || folded.carried.floor != TaintFloor::Clean
+        }
+    }
 }
 
 fn tool_remedies(
@@ -462,6 +555,8 @@ fn tool_remedies(
                 | BlockReason::AudienceUnresolvable { .. }
                 | BlockReason::TrustTooLow { .. }
                 | BlockReason::AttentionRequired { .. }
+                | BlockReason::CapabilityDenied { .. }
+                | BlockReason::TaintFloorExceeded { .. }
         )
     });
     if overridable {
@@ -557,6 +652,33 @@ fn decide_message(
                 .to_string(),
             need: need_name.clone(),
         });
+    }
+    // The label leg for messages, under the same opt-in: a
+    // message is itself the carried object, so derivedness is
+    // the flow-level reading (any recorded ingress), the
+    // required capability is `send:<destination>`, and the
+    // ceiling resolves under the `send` effect class. The
+    // approval override below covers these reasons as it covers
+    // the audience/trust ones.
+    if policy.labels_enforced()
+        && (!folded.carried.provenance.sources.is_empty()
+            || folded.carried.floor != TaintFloor::Clean)
+    {
+        let required = CapabilitySet::from_names(&[format!("send:{destination}")]);
+        if !folded.carried.satisfies(&required) {
+            reasons.push(BlockReason::CapabilityDenied {
+                missing: folded.carried.caps.missing(&required),
+            });
+        }
+        if let Some(ceiling) = policy.floor_ceiling(Some("send"))
+            && folded.carried.floor >= ceiling
+        {
+            reasons.push(BlockReason::TaintFloorExceeded {
+                have: folded.carried.floor.name().to_string(),
+                ceiling: ceiling.name().to_string(),
+                effect_class: "send".to_string(),
+            });
+        }
     }
     if reasons.is_empty() {
         return Decision::Allow(AllowInfo {
@@ -709,9 +831,11 @@ fn live_approval(policy: &Policy, log: &[Event], digest: &str) -> Option<(String
     live
 }
 
-/// Does this live approval clear this reason? Audience and trust
-/// failures clear outright; attention failures clear per listed,
-/// permitted mark; effect failures never clear.
+/// Does this live approval clear this reason? Audience, trust,
+/// and label-leg (R-REQ) failures clear outright — the human
+/// gate is the label plane's declassification route; attention
+/// failures clear per listed, permitted mark; effect failures
+/// never clear.
 fn approval_clears(
     authority: &crate::policy::Authority,
     marks: &[String],
@@ -720,7 +844,9 @@ fn approval_clears(
     match reason {
         BlockReason::AudienceMissing { .. }
         | BlockReason::AudienceUnresolvable { .. }
-        | BlockReason::TrustTooLow { .. } => true,
+        | BlockReason::TrustTooLow { .. }
+        | BlockReason::CapabilityDenied { .. }
+        | BlockReason::TaintFloorExceeded { .. } => true,
         BlockReason::AttentionRequired { marks: required } => required.iter().all(|mark| {
             mark != ATTENTION_BLOCKED
                 && authority.permits_attention(mark)

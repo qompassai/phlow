@@ -178,6 +178,8 @@ pub fn reason_code(reason: &BlockReason) -> &'static str {
         BlockReason::PolicyMismatch { .. } => "PolicyMismatch",
         BlockReason::NoActiveStep { .. } => "NoActiveStep",
         BlockReason::StepScopeDenied { .. } => "StepScopeDenied",
+        BlockReason::CapabilityDenied { .. } => "CapabilityDenied",
+        BlockReason::TaintFloorExceeded { .. } => "TaintFloorExceeded",
     }
 }
 

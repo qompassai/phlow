@@ -235,13 +235,15 @@ pub fn fold_checkpointed(
         let mut label = cp.fold.label.clone();
         let mut effects: BTreeSet<String> = cp.fold.effects.clone();
         let mut step: Option<String> = cp.fold.step.clone();
+        let mut carried = cp.fold.carried.clone();
         for event in &log[cp.len..] {
-            apply_event(policy, event, &mut label, &mut effects, &mut step)?;
+            apply_event(policy, event, &mut label, &mut effects, &mut step, &mut carried)?;
         }
         let folded = Fold {
             label,
             effects,
             step,
+            carried,
         };
         let new_cp = FoldCheckpoint {
             len: log.len(),
@@ -265,9 +267,11 @@ fn apply_event(
     label: &mut crate::label::Label,
     effects: &mut BTreeSet<String>,
     step: &mut Option<String>,
+    carried: &mut crate::carried::CarriedLabel,
 ) -> Result<(), FlowError> {
     use crate::event::JoinSpec;
     crate::trajectory::step_transition(policy, step, event)?;
+    *carried = crate::trajectory::carried_transition(policy, carried, event);
     match event {
         Event::DataRead { delta, .. } => {
             *label = label.join(&policy.resolve_delta(delta)?);
