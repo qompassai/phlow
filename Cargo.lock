@@ -1919,8 +1919,10 @@ dependencies = [
  "phlow-editor",
  "phlow-mcp",
  "phlow-runtime",
+ "phlow-timeskip",
  "phlow-tools",
  "phlow-tui",
+ "phlow-workspace",
  "serde_json",
  "signal-hook",
 ]
@@ -2144,6 +2146,19 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "phlow-timeskip"
+version = "0.1.0"
+dependencies = [
+ "phlow-checks",
+ "phlow-config",
+ "phlow-workspace",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

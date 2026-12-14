@@ -26,6 +26,7 @@
 pub mod a2a;
 mod cli;
 mod signal;
+mod timeskip;
 mod wiring;
 
 use std::io::{self, IsTerminal as _};
@@ -157,6 +158,13 @@ fn dispatch(cli: &Cli) -> Result<i32, String> {
         }
     }
 
+    // Time-Skip transactions are served entirely from the config and
+    // the workspace store: no model, editor, or runtime is built for
+    // them, so a by-hand `phlow timeskip ...` works with Ollama down.
+    if let Some(Commands::Timeskip { action }) = &cli.command {
+        return timeskip::run_timeskip(cli, &config, action);
+    }
+
     // Captured before `config` moves into the runtime; the TUI banner needs
     // both. `to_string_lossy` is display-only (the banner), never a path
     // used for filesystem access.
@@ -219,6 +227,12 @@ fn dispatch(cli: &Cli) -> Result<i32, String> {
         }
         // No subcommand drops into the TUI, like Python's `else` branch.
         Some(Commands::Tui) | None => tui(runtime, workspace_root, trusted),
+        // Intercepted before the runtime is built (see above), so this
+        // arm is unreachable by construction; it exists so the match
+        // stays exhaustive without a wildcard.
+        Some(Commands::Timeskip { .. }) => {
+            Err("timeskip reached runtime dispatch; intercept is broken".to_string())
+        }
     }
 }
 

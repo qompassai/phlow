@@ -1,0 +1,30 @@
+[package]
+name = "phlow-timeskip"
+version = "0.1.0"
+description = "Time-Skip edit transactions: preserved originals, configured checks, keep/restore"
+license = "Apache-2.0"
+repository = "https://github.com/qompassai/phlow"
+edition = "2024"
+
+[dependencies]
+# phlow-config: the operator-approved [checks] tables are the transaction
+# check suite; no second check-config format is invented here.
+phlow-config = { version = "0.1.0", path = "../phlow-config" }
+# phlow-checks: executes the configured suite (pinned executables,
+# process-group timeout kill, egress filter) against the workspace.
+phlow-checks = { version = "0.2.0", path = "../phlow-checks" }
+# phlow-workspace: the Workspace handle CheckRunner borrows; its trust and
+# freshness gates stay authoritative for check execution.
+phlow-workspace = { version = "0.2.0", path = "../phlow-workspace" }
+# rustix: dirfd-relative, no-follow file I/O (openat/unlinkat/renameat) for
+# byte-exact preserve/restore under the workspace root, without unsafe code.
+# Already locked for phlow-workspace and phlow-checks (no new crate).
+rustix = { version = "1", features = ["fs"] }
+# sha2: content addressing for preserved originals (SHA-256). Already
+# locked for phlow-checks and phlow-runtime (no new crate).
+sha2 = { version = "0.10" }
+# serde/serde_json: the on-disk transaction manifest is a small, bounded
+# JSON document; the format is language-neutral so other estate surfaces
+# (diver's Lua side) can read the same store. Already locked workspace-wide.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

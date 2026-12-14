@@ -112,6 +112,56 @@ pub enum Commands {
     Status,
     /// Interactive terminal frontend.
     Tui,
+    /// Time-Skip edit transactions: preserve originals before edits,
+    /// judge the result with the configured checks, keep or restore.
+    Timeskip {
+        /// The transaction operation to perform.
+        #[command(subcommand)]
+        action: TimeskipCommands,
+    },
+}
+
+/// Operations of the `timeskip` subcommand. Each one maps to one
+/// transaction lifecycle step; `begin`, `check`, `keep`, `restore`,
+/// and `gc` write and require `--trusted`, while `status`, `list`,
+/// and `diff` are read-only.
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum TimeskipCommands {
+    /// Begin a transaction: preserve the originals of the named files.
+    Begin {
+        /// Workspace-relative files to preserve (at least one).
+        #[arg(num_args = 1.., required = true)]
+        files: Vec<String>,
+    },
+    /// Show one transaction's summary (or all of them, with no id).
+    Status {
+        /// Transaction id; omit to list every transaction.
+        id: Option<String>,
+    },
+    /// List every transaction in the store.
+    List,
+    /// Show the compare view (original vs current) for a transaction.
+    Diff {
+        /// Transaction id.
+        id: String,
+    },
+    /// Run the configured check suite and record the judgment.
+    Check {
+        /// Transaction id.
+        id: String,
+    },
+    /// Close a transaction, keeping the edits.
+    Keep {
+        /// Transaction id.
+        id: String,
+    },
+    /// Close a transaction, restoring the preserved originals.
+    Restore {
+        /// Transaction id.
+        id: String,
+    },
+    /// Garbage-collect closed transactions and unreferenced originals.
+    Gc,
 }
 
 impl Commands {
@@ -348,6 +398,33 @@ mod tests {
             "about names a binary: {about}"
         );
         assert!(!about.contains("`flow`"), "about names a binary: {about}");
+    }
+
+    #[test]
+    fn timeskip_subcommands_parse() {
+        let cli = parse(&["phlow", "timeskip", "begin", "a.txt", "dir/b.txt"]);
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Timeskip {
+                action: TimeskipCommands::Begin { .. }
+            })
+        ));
+        let cli = parse(&["phlow", "timeskip", "status"]);
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Timeskip {
+                action: TimeskipCommands::Status { id: None }
+            })
+        ));
+        let cli = parse(&["phlow", "timeskip", "restore", "t0123456789abcdef"]);
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Timeskip {
+                action: TimeskipCommands::Restore { .. }
+            })
+        ));
+        // Begin requires at least one file.
+        assert!(Cli::try_parse_from(["phlow", "timeskip", "begin"]).is_err());
     }
 
     #[test]
