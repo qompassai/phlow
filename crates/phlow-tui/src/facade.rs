@@ -1,7 +1,7 @@
 //! The narrow runtime surface the TUI drives.
 //!
 //! `RuntimeFacade` exposes exactly what the chat commands need: `status`,
-//! `check`, `schemas`, `run`, and model selection. Command logic programs
+//! `context`, `check`, `schemas`, `run`, and model selection. Command logic programs
 //! against this trait, so tests use [`FakeRuntime`] without a live backend.
 //!
 //! The trait is deliberately not implemented for the shared safe runtime
@@ -17,6 +17,11 @@ use serde_json::Value;
 pub trait RuntimeFacade {
     /// The runtime status report.
     fn status(&mut self) -> Value;
+    /// The context arithmetic report: the compaction trigger and the
+    /// token budget, computed from the operator configuration the
+    /// runtime was built from. See `phlow_agent::solpi`'s context
+    /// arithmetic for the numbers' provenance.
+    fn context(&mut self) -> Value;
     /// Run one named check, or all checks when `name` is `None`.
     fn check(&mut self, name: Option<&str>) -> Value;
     /// The model-facing tool schemas (the `coder` role surface).
@@ -36,6 +41,10 @@ pub trait RuntimeFacade {
 pub struct FakeRuntime {
     /// Result returned by [`FakeRuntime::status`].
     pub status_result: Value,
+    /// Result returned by [`FakeRuntime::context`].
+    pub context_result: Value,
+    /// Number of [`FakeRuntime::context`] calls.
+    pub context_calls: usize,
     /// Result returned by [`FakeRuntime::check`].
     pub check_result: Value,
     /// Schemas returned by [`FakeRuntime::schemas`].
@@ -66,6 +75,11 @@ impl FakeRuntime {
 impl RuntimeFacade for FakeRuntime {
     fn status(&mut self) -> Value {
         self.status_result.clone()
+    }
+
+    fn context(&mut self) -> Value {
+        self.context_calls += 1;
+        self.context_result.clone()
     }
 
     fn check(&mut self, name: Option<&str>) -> Value {

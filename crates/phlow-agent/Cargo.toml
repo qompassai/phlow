@@ -16,6 +16,10 @@ phlow-llm = { version = "0.2.0", path = "../phlow-llm" }
 # depends on no workspace crates.
 phlow-inference = { version = "0.1.0", path = "../phlow-inference" }
 phlow-editor = { version = "0.2.0", path = "../phlow-editor" }
+# phlow-config: the operator schema the context arithmetic converts
+# from (policy_from_config in solpi::context_arithmetic). No cycle:
+# phlow-config depends on no workspace crates.
+phlow-config = { version = "0.1.0", path = "../phlow-config" }
 # serde_json: conversation and memory payloads are JSON, like Python.
 serde_json = "1"
 # sha2: SHA-256 content digests for excision records (Piece C);
@@ -24,10 +28,6 @@ sha2 = "0.10"
 # rusqlite: SQLite FTS5 memory store (bundled build, no system SQLite).
 # Pinned: the memory schema depends on exact FTS5 behavior.
 rusqlite = { version = "=0.37.0", features = ["bundled"] }
-
-[dev-dependencies]
-# Test-only: build FlowConfig values for the orchestrator test.
-phlow-config = { version = "0.1.0", path = "../phlow-config" }
 
 [features]
 default = []

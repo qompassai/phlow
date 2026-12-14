@@ -110,6 +110,32 @@ impl CompactionPolicy {
         min_savings_bytes: usize,
         min_candidate_steps: usize,
     ) -> Result<Self, PolicyError> {
+        Self::configured(
+            true,
+            window_bytes,
+            pressure_threshold,
+            min_savings_bytes,
+            min_candidate_steps,
+        )
+    }
+
+    /// Explicit configuration with the caller's own opt-in choice.
+    ///
+    /// Same validation as [`CompactionPolicy::with_thresholds`]. A
+    /// configured-but-disabled policy keeps its thresholds
+    /// inspectable — the context arithmetic
+    /// ([`super::context_arithmetic`]) displays them — while
+    /// evaluation still refuses with [`PolicyError::NotEnabled`].
+    /// This is the constructor the operator config converts through
+    /// (`policy_from_config`), so the configured numbers and the
+    /// acted-on numbers are one value, not two.
+    pub fn configured(
+        enabled: bool,
+        window_bytes: usize,
+        pressure_threshold: f64,
+        min_savings_bytes: usize,
+        min_candidate_steps: usize,
+    ) -> Result<Self, PolicyError> {
         if window_bytes == 0 {
             return Err(PolicyError::ZeroWindow);
         }
@@ -120,7 +146,7 @@ impl CompactionPolicy {
             });
         }
         Ok(Self {
-            enabled: true,
+            enabled,
             window_bytes,
             pressure_threshold,
             min_savings_bytes,

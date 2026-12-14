@@ -11,6 +11,10 @@
 //! - [`context_compact`]: online context compaction — completed steps
 //!   become compaction candidates under explicit economic and
 //!   window-pressure checks with named thresholds.
+//! - [`context_arithmetic`]: the visible arithmetic over the
+//!   compaction model and the ledger — the trigger byte count,
+//!   distance-to-threshold, summary headroom, and the token budget,
+//!   computed for display before anything fires.
 //! - [`context_excise`]: logged context excision — a span is
 //!   quarantined behind a typed marker with an append-only
 //!   record, originals archived for byte-for-byte restore
@@ -53,6 +57,7 @@
 //! for callers that need no mechanisms at all.
 
 pub mod context_api;
+pub mod context_arithmetic;
 pub mod context_compact;
 pub mod context_compress;
 pub mod context_excise;
@@ -64,6 +69,7 @@ pub use context_api::{
     ContextLedger, EventKind, HarnessCompactError, TallyAuthor, TallyEntry, UsageIndicator,
     admit_tool_results,
 };
+pub use context_arithmetic::{ContextArithmetic, policy_from_config};
 pub use context_compact::{
     CompactStep, CompactionPlan, CompactionPolicy, PolicyError, evaluate_compaction,
 };

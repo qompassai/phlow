@@ -29,7 +29,9 @@ use crate::model::{
     AGENT_MAX_TASK_CHARS_MAX, AGENT_MAX_TASK_CHARS_MIN, AGENT_MAX_TOOL_CALLS_MAX,
     AGENT_MAX_TOOL_CALLS_MIN, AGENT_TASK_CLASS_CHARS_MAX, AgentConfig, AttentionConfig,
     CHECK_ARGV_MAX, CHECK_NAME_CHARS_MAX, CHECK_TIMEOUT_MS_DEFAULT, CHECK_TIMEOUT_MS_MAX,
-    CHECK_TIMEOUT_MS_MIN, CHECKS_MAX, CheckConfig, CheckKind, FlowConfig, ModelsConfig,
+    CHECK_TIMEOUT_MS_MIN, CHECKS_MAX, COMPACTION_MIN_CANDIDATE_STEPS_MAX,
+    COMPACTION_MIN_SAVINGS_BYTES_MAX, COMPACTION_WINDOW_BYTES_MAX, COMPACTION_WINDOW_BYTES_MIN,
+    CheckConfig, CheckKind, CompactionConfig, ContextConfig, FlowConfig, ModelsConfig,
     OLLAMA_CONTEXT_LENGTH_MAX, OLLAMA_CONTEXT_LENGTH_MIN, OLLAMA_TEMPERATURE_MAX,
     OLLAMA_TEMPERATURE_MIN, OLLAMA_TIMEOUT_SECS_MAX, OLLAMA_TIMEOUT_SECS_MIN, OllamaConfig,
     PREGATE_MODEL_CHARS_MAX, PREGATE_SCORE_MAX, PREGATE_TIMEOUT_MS_MAX, PREGATE_TIMEOUT_MS_MIN,
@@ -52,6 +54,7 @@ const ROOT_KEYS: &[&str] = &[
     "agent",
     "attention",
     "pregate",
+    "context",
     "checks",
 ];
 
@@ -117,6 +120,7 @@ pub fn load_config(options: &LoadOptions) -> Result<FlowConfig, ConfigError> {
     let agent = parse_agent(table_section(&raw, "agent")?)?;
     let attention = parse_attention(table_section(&raw, "attention")?)?;
     let pregate = parse_pregate(table_section(&raw, "pregate")?)?;
+    let context = parse_context(table_section(&raw, "context")?)?;
     let checks = parse_checks(table_section(&raw, "checks")?)?;
 
     // 5. Workspace anchoring: config-relative when the TOML names it,
@@ -205,6 +209,7 @@ pub fn load_config(options: &LoadOptions) -> Result<FlowConfig, ConfigError> {
         agent,
         attention,
         pregate,
+        context,
         checks,
         workspace_dir,
         options.trusted,
@@ -819,6 +824,130 @@ fn parse_pregate(
         low_threshold,
         narrow_max_cycles,
         timeout_ms,
+    ))
+}
+
+/// Parse a bounded unsigned integer. TOML integers are signed, so the
+/// negative check runs before the cast; every failure mode shares one
+/// range message, like `parse_bounded_u32`.
+fn parse_bounded_u64(
+    value: &toml::Value,
+    field: &str,
+    min: u64,
+    max: u64,
+) -> Result<u64, ConfigError> {
+    debug_assert!(min <= max, "bound range must not be empty");
+    let range = format!("must be an integer between {min} and {max}");
+    match value {
+        toml::Value::Integer(int) => {
+            if *int < 0 {
+                return Err(invalid_value(field, range));
+            }
+            let number = *int as u64;
+            if number < min || number > max {
+                return Err(invalid_value(field, range));
+            }
+            Ok(number)
+        }
+        _ => Err(invalid_value(field, range)),
+    }
+}
+
+/// Parse a compaction pressure threshold: a finite number in (0, 1].
+/// `parse_bounded_f64`'s range is inclusive, so zero is rejected
+/// explicitly — a threshold of zero would compact at any fill.
+fn parse_pressure_threshold(value: &toml::Value) -> Result<f64, ConfigError> {
+    let threshold = parse_bounded_f64(value, "context.compaction.pressure_threshold", 0.0, 1.0)?;
+    if threshold <= 0.0 {
+        return Err(invalid_value(
+            "context.compaction.pressure_threshold",
+            "must be a number in (0, 1]",
+        ));
+    }
+    Ok(threshold)
+}
+
+/// Parse the optional `[context]` section (context measurement and
+/// compaction). The section is a table of sub-tables; today only
+/// `compaction` is defined, and anything else fails closed like every
+/// other section.
+fn parse_context(
+    table: Option<&toml::map::Map<String, toml::Value>>,
+) -> Result<ContextConfig, ConfigError> {
+    const KNOWN: &[&str] = &["compaction"];
+    let Some(table) = table else {
+        return Ok(ContextConfig::default());
+    };
+    reject_unknown_keys(table, KNOWN, "context")?;
+    let compaction = match table.get("compaction") {
+        Some(toml::Value::Table(inner)) => parse_compaction(Some(inner))?,
+        Some(_) => return Err(invalid_value("context.compaction", "must be a table")),
+        None => CompactionConfig::default(),
+    };
+    Ok(ContextConfig::validated(compaction))
+}
+
+/// Parse the optional `[context.compaction]` table: the online
+/// compaction cost model, named and inspectable. Every number is
+/// bounded at load, with defaults that reproduce the engine's
+/// historical behaviour exactly (opt-in, 256 KiB window, 0.75
+/// pressure threshold), so a missing table changes nothing.
+fn parse_compaction(
+    table: Option<&toml::map::Map<String, toml::Value>>,
+) -> Result<CompactionConfig, ConfigError> {
+    const KNOWN: &[&str] = &[
+        "enabled",
+        "min_candidate_steps",
+        "min_savings_bytes",
+        "pressure_threshold",
+        "window_bytes",
+    ];
+    let defaults = CompactionConfig::default();
+    let Some(table) = table else {
+        return Ok(defaults);
+    };
+    reject_unknown_keys(table, KNOWN, "context.compaction")?;
+    let enabled = match table.get("enabled") {
+        Some(value) => parse_bool(value, "context.compaction.enabled")?,
+        None => defaults.enabled(),
+    };
+    let window_bytes = match table.get("window_bytes") {
+        Some(value) => parse_bounded_u64(
+            value,
+            "context.compaction.window_bytes",
+            COMPACTION_WINDOW_BYTES_MIN,
+            COMPACTION_WINDOW_BYTES_MAX,
+        )?,
+        None => defaults.window_bytes(),
+    };
+    let pressure_threshold = match table.get("pressure_threshold") {
+        Some(value) => parse_pressure_threshold(value)?,
+        None => defaults.pressure_threshold(),
+    };
+    let min_savings_bytes = match table.get("min_savings_bytes") {
+        Some(value) => parse_bounded_u64(
+            value,
+            "context.compaction.min_savings_bytes",
+            0,
+            COMPACTION_MIN_SAVINGS_BYTES_MAX,
+        )?,
+        None => defaults.min_savings_bytes(),
+    };
+    let min_candidate_steps = match table.get("min_candidate_steps") {
+        Some(value) => parse_bounded_u32(
+            value,
+            "context.compaction.min_candidate_steps",
+            1,
+            COMPACTION_MIN_CANDIDATE_STEPS_MAX,
+        )?,
+        None => defaults.min_candidate_steps(),
+    };
+    Ok(CompactionConfig::validated(
+        enabled,
+        window_bytes,
+        pressure_threshold,
+        min_savings_bytes,
+        min_candidate_steps,
     ))
 }
 
@@ -2110,5 +2239,80 @@ mod tests {
         })
         .expect("config at exactly the cap must pass the size gate");
         assert!(cfg.checks().is_empty());
+    }
+
+    #[test]
+    fn context_section_defaults_reproduce_engine_behaviour() {
+        // No [context] section at all: the compaction cost model must
+        // come back with the engine's historical defaults — opt-in
+        // off, 256 KiB window, 0.75 threshold, 4096-byte minimum
+        // savings, 2 minimum candidate steps.
+        let dir = test_dir("context-defaults");
+        let cfg = load_ok(&dir, "");
+        let compaction = cfg.context().compaction();
+        assert!(!compaction.enabled(), "compaction defaults to off");
+        assert_eq!(
+            compaction.window_bytes(),
+            crate::COMPACTION_WINDOW_BYTES_DEFAULT
+        );
+        assert_eq!(
+            compaction.pressure_threshold(),
+            crate::COMPACTION_PRESSURE_THRESHOLD_DEFAULT
+        );
+        assert_eq!(
+            compaction.min_savings_bytes(),
+            crate::COMPACTION_MIN_SAVINGS_BYTES_DEFAULT
+        );
+        assert_eq!(
+            compaction.min_candidate_steps(),
+            crate::COMPACTION_MIN_CANDIDATE_STEPS_DEFAULT
+        );
+    }
+
+    #[test]
+    fn context_compaction_section_parses_every_knob() {
+        let dir = test_dir("context-full");
+        let cfg = load_ok(
+            &dir,
+            "[context.compaction]\n\
+             enabled = true\n\
+             window_bytes = 131072\n\
+             pressure_threshold = 0.5\n\
+             min_savings_bytes = 2048\n\
+             min_candidate_steps = 3\n",
+        );
+        let compaction = cfg.context().compaction();
+        assert!(compaction.enabled());
+        assert_eq!(compaction.window_bytes(), 131_072);
+        assert_eq!(compaction.pressure_threshold(), 0.5);
+        assert_eq!(compaction.min_savings_bytes(), 2_048);
+        assert_eq!(compaction.min_candidate_steps(), 3);
+    }
+
+    #[test]
+    fn context_compaction_rejects_unknown_keys_and_bad_values() {
+        let dir = test_dir("context-unknown");
+        let err = load_text(&dir, "[context]\nfoo = 1\n")
+            .expect_err("unknown context keys must fail closed");
+        assert!(err.to_string().contains("unknown option"));
+        let err = load_text(&dir, "[context.compaction]\nfoo = 1\n")
+            .expect_err("unknown compaction keys must fail closed");
+        assert!(err.to_string().contains("unknown option"));
+
+        let dir = test_dir("context-bad-values");
+        for text in [
+            "[context.compaction]\nwindow_bytes = 0\n",
+            "[context.compaction]\nwindow_bytes = -1\n",
+            "[context.compaction]\npressure_threshold = 0.0\n",
+            "[context.compaction]\npressure_threshold = 1.5\n",
+            "[context.compaction]\npressure_threshold = \"high\"\n",
+            "[context.compaction]\nmin_candidate_steps = 0\n",
+            "[context.compaction]\nenabled = \"yes\"\n",
+            "[context.compaction]\nmin_savings_bytes = -5\n",
+        ] {
+            assert!(load_text(&dir, text).is_err(), "must reject: {text}");
+        }
+        // A non-table compaction value is a type error, not a default.
+        assert!(load_text(&dir, "[context]\ncompaction = 3\n").is_err());
     }
 }

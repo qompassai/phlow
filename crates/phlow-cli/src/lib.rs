@@ -33,7 +33,7 @@ use std::io::{self, IsTerminal as _};
 use std::time::Duration;
 
 use clap::{CommandFactory as _, Parser};
-use phlow_config::{LoadOptions, load_config};
+use phlow_config::{FlowConfig, LoadOptions, load_config};
 use phlow_editor::{TIMEOUT_MAX, TIMEOUT_MIN};
 use phlow_mcp::McpServer;
 use phlow_runtime::Runtime;
@@ -170,6 +170,10 @@ fn dispatch(cli: &Cli) -> Result<i32, String> {
     // used for filesystem access.
     let workspace_root = config.workspace_dir().to_string_lossy().into_owned();
     let trusted = config.trusted();
+    // Captured before `config` moves into the runtime: the TUI's
+    // /context report computes its arithmetic from the operator
+    // configuration itself.
+    let tui_config = config.clone();
     // PH-1: the outcome store lives beside the operator config (the
     // feedback store's home). Captured before `config` moves into the
     // runtime. With no config file there is no phlow home to record
@@ -226,7 +230,7 @@ fn dispatch(cli: &Cli) -> Result<i32, String> {
             finish_report(runtime, &result)
         }
         // No subcommand drops into the TUI, like Python's `else` branch.
-        Some(Commands::Tui) | None => tui(runtime, workspace_root, trusted),
+        Some(Commands::Tui) | None => tui(runtime, workspace_root, trusted, tui_config),
         // Intercepted before the runtime is built (see above), so this
         // arm is unreachable by construction; it exists so the match
         // stays exhaustive without a wildcard.
@@ -354,8 +358,9 @@ fn tui(
     runtime: wiring::ProductionRuntime,
     workspace_root: String,
     trusted: bool,
+    config: FlowConfig,
 ) -> Result<i32, String> {
-    let mut facade = CliRuntime::new(runtime);
+    let mut facade = CliRuntime::new(runtime).with_config(config);
     let models = match facade.list_models() {
         Ok(models) => models,
         Err(error) => {

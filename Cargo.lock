@@ -1915,6 +1915,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "phlow-a2a",
+ "phlow-agent",
  "phlow-config",
  "phlow-editor",
  "phlow-mcp",

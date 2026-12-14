@@ -109,6 +109,54 @@ const _: () = assert!(
     "PREGATE_TIMEOUT_MS_DEFAULT outside [MIN, MAX]"
 );
 
+/// Context compaction bounds (`[context.compaction]` section). The
+/// defaults reproduce the compaction engine's built-in behaviour
+/// exactly (the `phlow-agent` cost model's defaults): compaction is
+/// opt-in, the window is 256 KiB of measured step content, and the
+/// pressure threshold is three quarters of the window. The schema
+/// stays independent of the engine crate; the conversion lives with
+/// the engine (`policy_from_config` in `phlow-agent`).
+pub const COMPACTION_WINDOW_BYTES_DEFAULT: u64 = 256 * 1024;
+/// Smallest compaction window the schema accepts, in bytes.
+pub const COMPACTION_WINDOW_BYTES_MIN: u64 = 1;
+/// Largest compaction window the schema accepts, in bytes: 1 GiB. The
+/// engine's own bounds (at most 4,096 events of at most 256 KiB) make
+/// a larger window unreachable, so the schema refuses it up front.
+pub const COMPACTION_WINDOW_BYTES_MAX: u64 = 1_073_741_824;
+/// Default window-pressure threshold: compaction fires when the
+/// measured fill reaches this fraction of the window.
+pub const COMPACTION_PRESSURE_THRESHOLD_DEFAULT: f64 = 0.75;
+/// Default minimum reclaimable bytes for a compaction to pay for
+/// itself.
+pub const COMPACTION_MIN_SAVINGS_BYTES_DEFAULT: u64 = 4_096;
+/// Largest minimum-savings figure the schema accepts, in bytes.
+pub const COMPACTION_MIN_SAVINGS_BYTES_MAX: u64 = COMPACTION_WINDOW_BYTES_MAX;
+/// Default minimum candidate steps for a compaction to be worthwhile.
+pub const COMPACTION_MIN_CANDIDATE_STEPS_DEFAULT: u32 = 2;
+/// Largest minimum-candidate-steps figure the schema accepts: the
+/// engine holds at most 4,096 live events, so a larger minimum could
+/// never be met.
+pub const COMPACTION_MIN_CANDIDATE_STEPS_MAX: u32 = 4_096;
+
+const _: () = assert!(
+    COMPACTION_WINDOW_BYTES_MIN <= COMPACTION_WINDOW_BYTES_DEFAULT
+        && COMPACTION_WINDOW_BYTES_DEFAULT <= COMPACTION_WINDOW_BYTES_MAX,
+    "COMPACTION_WINDOW_BYTES_DEFAULT outside [MIN, MAX]"
+);
+const _: () = assert!(
+    COMPACTION_PRESSURE_THRESHOLD_DEFAULT > 0.0 && COMPACTION_PRESSURE_THRESHOLD_DEFAULT <= 1.0,
+    "COMPACTION_PRESSURE_THRESHOLD_DEFAULT outside (0, 1]"
+);
+const _: () = assert!(
+    COMPACTION_MIN_SAVINGS_BYTES_DEFAULT <= COMPACTION_MIN_SAVINGS_BYTES_MAX,
+    "COMPACTION_MIN_SAVINGS_BYTES_DEFAULT above MAX"
+);
+const _: () = assert!(
+    COMPACTION_MIN_CANDIDATE_STEPS_DEFAULT >= 1
+        && COMPACTION_MIN_CANDIDATE_STEPS_DEFAULT <= COMPACTION_MIN_CANDIDATE_STEPS_MAX,
+    "COMPACTION_MIN_CANDIDATE_STEPS_DEFAULT outside [1, MAX]"
+);
+
 /// Maximum length, in characters, of a specialist's `source_dir` path.
 /// A local model directory path is short; the cap exists so a malformed
 /// config cannot smuggle an unbounded string into the validated model.
@@ -679,6 +727,112 @@ impl PreGateConfig {
     }
 }
 
+/// Context compaction settings (`[context.compaction]` section).
+///
+/// These are the SoL-Pi online-compaction cost model's knobs, named
+/// and inspectable: the byte window the engine measures step content
+/// against, the pressure fraction at which compaction fires, and the
+/// economic minima a compaction must clear to be worth doing. The
+/// defaults reproduce the engine's historical behaviour exactly, and
+/// compaction stays disabled until the operator opts in — a threshold
+/// that can trigger work stays opt-in, like `[attention]` and
+/// `[pregate]`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CompactionConfig {
+    enabled: bool,
+    window_bytes: u64,
+    pressure_threshold: f64,
+    min_savings_bytes: u64,
+    min_candidate_steps: u32,
+}
+
+impl Default for CompactionConfig {
+    fn default() -> CompactionConfig {
+        CompactionConfig {
+            enabled: false,
+            window_bytes: COMPACTION_WINDOW_BYTES_DEFAULT,
+            pressure_threshold: COMPACTION_PRESSURE_THRESHOLD_DEFAULT,
+            min_savings_bytes: COMPACTION_MIN_SAVINGS_BYTES_DEFAULT,
+            min_candidate_steps: COMPACTION_MIN_CANDIDATE_STEPS_DEFAULT,
+        }
+    }
+}
+
+impl CompactionConfig {
+    pub(crate) fn validated(
+        enabled: bool,
+        window_bytes: u64,
+        pressure_threshold: f64,
+        min_savings_bytes: u64,
+        min_candidate_steps: u32,
+    ) -> CompactionConfig {
+        assert!(
+            (COMPACTION_WINDOW_BYTES_MIN..=COMPACTION_WINDOW_BYTES_MAX).contains(&window_bytes),
+            "context.compaction.window_bytes out of range"
+        );
+        assert!(
+            pressure_threshold.is_finite() && pressure_threshold > 0.0 && pressure_threshold <= 1.0,
+            "context.compaction.pressure_threshold outside (0, 1]"
+        );
+        assert!(
+            min_savings_bytes <= COMPACTION_MIN_SAVINGS_BYTES_MAX,
+            "context.compaction.min_savings_bytes out of range"
+        );
+        assert!(
+            (1..=COMPACTION_MIN_CANDIDATE_STEPS_MAX).contains(&min_candidate_steps),
+            "context.compaction.min_candidate_steps out of range"
+        );
+        CompactionConfig {
+            enabled,
+            window_bytes,
+            pressure_threshold,
+            min_savings_bytes,
+            min_candidate_steps,
+        }
+    }
+
+    /// Whether online context compaction is opted in.
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+    /// The context window the engine measures against, in bytes.
+    pub fn window_bytes(&self) -> u64 {
+        self.window_bytes
+    }
+    /// Window-pressure fraction at which compaction fires, in (0, 1].
+    pub fn pressure_threshold(&self) -> f64 {
+        self.pressure_threshold
+    }
+    /// Minimum reclaimable bytes for a compaction to pay for itself.
+    pub fn min_savings_bytes(&self) -> u64 {
+        self.min_savings_bytes
+    }
+    /// Minimum candidate steps for a compaction to be worthwhile.
+    pub fn min_candidate_steps(&self) -> u32 {
+        self.min_candidate_steps
+    }
+}
+
+/// Context settings (`[context]` section): how the agent layer's
+/// context is measured, bounded, and compacted. Today the section
+/// carries only the compaction cost model; the struct exists so the
+/// section has one validated home as context knobs grow.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ContextConfig {
+    compaction: CompactionConfig,
+}
+
+impl ContextConfig {
+    pub(crate) fn validated(compaction: CompactionConfig) -> ContextConfig {
+        ContextConfig { compaction }
+    }
+
+    /// Online-compaction cost-model settings.
+    pub fn compaction(&self) -> &CompactionConfig {
+        &self.compaction
+    }
+}
+
 /// Agent roles that can carry a model override.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelRole {
@@ -700,6 +854,7 @@ pub struct FlowConfig {
     agent: AgentConfig,
     attention: AttentionConfig,
     pregate: PreGateConfig,
+    context: ContextConfig,
     checks: BTreeMap<String, CheckConfig>,
     workspace_dir: PathBuf,
     trusted: bool,
@@ -716,6 +871,7 @@ impl FlowConfig {
         agent: AgentConfig,
         attention: AttentionConfig,
         pregate: PreGateConfig,
+        context: ContextConfig,
         checks: BTreeMap<String, CheckConfig>,
         workspace_dir: PathBuf,
         trusted: bool,
@@ -734,6 +890,7 @@ impl FlowConfig {
             agent,
             attention,
             pregate,
+            context,
             checks,
             workspace_dir,
             trusted,
@@ -773,6 +930,10 @@ impl FlowConfig {
     /// Utility pre-gate settings.
     pub fn pregate(&self) -> &PreGateConfig {
         &self.pregate
+    }
+    /// Context measurement and compaction settings.
+    pub fn context(&self) -> &ContextConfig {
+        &self.context
     }
     /// Named checks, sorted by name for deterministic iteration.
     pub fn checks(&self) -> &BTreeMap<String, CheckConfig> {
@@ -846,6 +1007,7 @@ mod tests {
             AgentConfig::default(),
             AttentionConfig::default(),
             PreGateConfig::default(),
+            ContextConfig::default(),
             BTreeMap::new(),
             PathBuf::from("/tmp"),
             false,

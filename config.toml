@@ -37,3 +37,14 @@ timeout = 30000
 required = true
 kind = "lint"
 filetypes = ["python"]
+
+# Context compaction cost model (SoL-Pi online compaction). These are
+# the engine's historical defaults, now named and inspectable; the
+# TUI's /context command displays the trigger they imply. Compaction
+# stays opt-in: enabled = false preserves the current behaviour exactly.
+[context.compaction]
+enabled = false
+window_bytes = 262144
+pressure_threshold = 0.75
+min_savings_bytes = 4096
+min_candidate_steps = 2
