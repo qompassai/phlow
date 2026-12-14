@@ -109,6 +109,35 @@ const _: () = assert!(
     "PREGATE_TIMEOUT_MS_DEFAULT outside [MIN, MAX]"
 );
 
+/// Compute bounds (`[compute]` section). The section runs model-authored
+/// code under confinement, so every number is bounded at load.
+pub const COMPUTE_TIMEOUT_MS_DEFAULT: u64 = 30_000;
+/// Minimum compute deadline, in milliseconds.
+pub const COMPUTE_TIMEOUT_MS_MIN: u64 = 100;
+/// Maximum compute deadline, in milliseconds.
+pub const COMPUTE_TIMEOUT_MS_MAX: u64 = 300_000;
+/// Default printed-result cap for one compute call, in bytes.
+pub const COMPUTE_OUTPUT_BYTES_DEFAULT: u64 = 16_384;
+/// Minimum printed-result cap, in bytes.
+pub const COMPUTE_OUTPUT_BYTES_MIN: u64 = 256;
+/// Maximum printed-result cap, in bytes.
+pub const COMPUTE_OUTPUT_BYTES_MAX: u64 = 1_048_576;
+/// Most elements in the `[compute]` interpreter argv.
+pub const COMPUTE_INTERPRETER_ELEMENTS_MAX: usize = 32;
+/// Longest single `[compute]` interpreter argv element, in characters.
+pub const COMPUTE_INTERPRETER_ELEMENT_CHARS_MAX: usize = 1024;
+
+const _: () = assert!(
+    COMPUTE_TIMEOUT_MS_MIN <= COMPUTE_TIMEOUT_MS_DEFAULT
+        && COMPUTE_TIMEOUT_MS_DEFAULT <= COMPUTE_TIMEOUT_MS_MAX,
+    "COMPUTE_TIMEOUT_MS_DEFAULT outside [MIN, MAX]"
+);
+const _: () = assert!(
+    COMPUTE_OUTPUT_BYTES_MIN <= COMPUTE_OUTPUT_BYTES_DEFAULT
+        && COMPUTE_OUTPUT_BYTES_DEFAULT <= COMPUTE_OUTPUT_BYTES_MAX,
+    "COMPUTE_OUTPUT_BYTES_DEFAULT outside [MIN, MAX]"
+);
+
 /// Maximum length, in characters, of a specialist's `source_dir` path.
 /// A local model directory path is short; the cap exists so a malformed
 /// config cannot smuggle an unbounded string into the validated model.
@@ -679,6 +708,103 @@ impl PreGateConfig {
     }
 }
 
+/// Agent-code execution settings (`[compute]` section).
+///
+/// When enabled, the runtime offers a `compute` tool: a small
+/// model-authored program runs over workspace files the call names,
+/// confined by phlow-seccomp (Landlock, a private mount namespace,
+/// the egress filter), and only what it prints comes back. Enabling
+/// this section IS the operator's acknowledgement of agent-code
+/// execution under that confinement — the trainlab executor's
+/// `acknowledge_code_execution` in config form — and the interpreter
+/// is the operator's own argv, never model-selected.
+///
+/// The section holds no permission surface of its own: the
+/// provenance gate still proposes and decides every `compute` call
+/// like any other tool call, and confinement bounds what the code
+/// can reach. It cannot widen file or network access — the child
+/// sees only its staged inputs, and IP socket creation is denied.
+/// Disabled by default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComputeConfig {
+    enabled: bool,
+    interpreter: Vec<String>,
+    timeout_ms: u64,
+    output_bytes_max: u64,
+}
+
+impl Default for ComputeConfig {
+    fn default() -> ComputeConfig {
+        ComputeConfig {
+            enabled: false,
+            interpreter: Vec::new(),
+            timeout_ms: COMPUTE_TIMEOUT_MS_DEFAULT,
+            output_bytes_max: COMPUTE_OUTPUT_BYTES_DEFAULT,
+        }
+    }
+}
+
+impl ComputeConfig {
+    pub(crate) fn validated(
+        enabled: bool,
+        interpreter: Vec<String>,
+        timeout_ms: u64,
+        output_bytes_max: u64,
+    ) -> ComputeConfig {
+        assert!(
+            !interpreter.is_empty() || !enabled,
+            "compute.interpreter must be set when compute is enabled"
+        );
+        assert!(
+            interpreter.len() <= COMPUTE_INTERPRETER_ELEMENTS_MAX,
+            "compute.interpreter has too many elements"
+        );
+        for element in &interpreter {
+            assert!(
+                !element.is_empty()
+                    && element.chars().count() <= COMPUTE_INTERPRETER_ELEMENT_CHARS_MAX,
+                "compute.interpreter element out of bounds"
+            );
+        }
+        assert!(
+            (COMPUTE_TIMEOUT_MS_MIN..=COMPUTE_TIMEOUT_MS_MAX).contains(&timeout_ms),
+            "compute.timeout_ms out of range"
+        );
+        assert!(
+            (COMPUTE_OUTPUT_BYTES_MIN..=COMPUTE_OUTPUT_BYTES_MAX).contains(&output_bytes_max),
+            "compute.output_bytes_max out of range"
+        );
+        ComputeConfig {
+            enabled,
+            interpreter,
+            timeout_ms,
+            output_bytes_max,
+        }
+    }
+
+    /// Whether the compute surface is active. Enabling is the
+    /// operator's acknowledgement of confined agent-code execution.
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+    /// The operator-configured interpreter argv (program + leading
+    /// args); the staged program path is appended as the final
+    /// argument. Nonempty whenever the surface is enabled.
+    pub fn interpreter(&self) -> &[String] {
+        &self.interpreter
+    }
+    /// Deadline for one compute call, in milliseconds; on expiry the
+    /// whole process group is killed.
+    pub fn timeout_ms(&self) -> u64 {
+        self.timeout_ms
+    }
+    /// Cap on each printed stream (stdout, stderr) of one call, in
+    /// bytes; excess is drained and discarded, flagged in the result.
+    pub fn output_bytes_max(&self) -> u64 {
+        self.output_bytes_max
+    }
+}
+
 /// Agent roles that can carry a model override.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelRole {
@@ -700,6 +826,7 @@ pub struct FlowConfig {
     agent: AgentConfig,
     attention: AttentionConfig,
     pregate: PreGateConfig,
+    compute: ComputeConfig,
     checks: BTreeMap<String, CheckConfig>,
     workspace_dir: PathBuf,
     trusted: bool,
@@ -716,6 +843,7 @@ impl FlowConfig {
         agent: AgentConfig,
         attention: AttentionConfig,
         pregate: PreGateConfig,
+        compute: ComputeConfig,
         checks: BTreeMap<String, CheckConfig>,
         workspace_dir: PathBuf,
         trusted: bool,
@@ -734,6 +862,7 @@ impl FlowConfig {
             agent,
             attention,
             pregate,
+            compute,
             checks,
             workspace_dir,
             trusted,
@@ -773,6 +902,10 @@ impl FlowConfig {
     /// Utility pre-gate settings.
     pub fn pregate(&self) -> &PreGateConfig {
         &self.pregate
+    }
+    /// Agent-code execution settings.
+    pub fn compute(&self) -> &ComputeConfig {
+        &self.compute
     }
     /// Named checks, sorted by name for deterministic iteration.
     pub fn checks(&self) -> &BTreeMap<String, CheckConfig> {
@@ -846,6 +979,7 @@ mod tests {
             AgentConfig::default(),
             AttentionConfig::default(),
             PreGateConfig::default(),
+            ComputeConfig::default(),
             BTreeMap::new(),
             PathBuf::from("/tmp"),
             false,

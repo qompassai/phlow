@@ -32,6 +32,9 @@ use crate::model::{
     CHECK_TIMEOUT_MS_MIN, CHECKS_MAX, CheckConfig, CheckKind, FlowConfig, ModelsConfig,
     OLLAMA_CONTEXT_LENGTH_MAX, OLLAMA_CONTEXT_LENGTH_MIN, OLLAMA_TEMPERATURE_MAX,
     OLLAMA_TEMPERATURE_MIN, OLLAMA_TIMEOUT_SECS_MAX, OLLAMA_TIMEOUT_SECS_MIN, OllamaConfig,
+    COMPUTE_INTERPRETER_ELEMENT_CHARS_MAX, COMPUTE_INTERPRETER_ELEMENTS_MAX,
+    COMPUTE_OUTPUT_BYTES_DEFAULT, COMPUTE_OUTPUT_BYTES_MAX, COMPUTE_OUTPUT_BYTES_MIN,
+    COMPUTE_TIMEOUT_MS_DEFAULT, COMPUTE_TIMEOUT_MS_MAX, COMPUTE_TIMEOUT_MS_MIN, ComputeConfig,
     PREGATE_MODEL_CHARS_MAX, PREGATE_SCORE_MAX, PREGATE_TIMEOUT_MS_MAX, PREGATE_TIMEOUT_MS_MIN,
     PreGateConfig, SPECIALIST_SOURCE_DIR_CHARS_MAX, SpecialistConfig, SpecialistsConfig,
 };
@@ -52,6 +55,7 @@ const ROOT_KEYS: &[&str] = &[
     "agent",
     "attention",
     "pregate",
+    "compute",
     "checks",
 ];
 
@@ -117,6 +121,7 @@ pub fn load_config(options: &LoadOptions) -> Result<FlowConfig, ConfigError> {
     let agent = parse_agent(table_section(&raw, "agent")?)?;
     let attention = parse_attention(table_section(&raw, "attention")?)?;
     let pregate = parse_pregate(table_section(&raw, "pregate")?)?;
+    let compute = parse_compute(table_section(&raw, "compute")?)?;
     let checks = parse_checks(table_section(&raw, "checks")?)?;
 
     // 5. Workspace anchoring: config-relative when the TOML names it,
@@ -205,6 +210,7 @@ pub fn load_config(options: &LoadOptions) -> Result<FlowConfig, ConfigError> {
         agent,
         attention,
         pregate,
+        compute,
         checks,
         workspace_dir,
         options.trusted,
@@ -819,6 +825,93 @@ fn parse_pregate(
         low_threshold,
         narrow_max_cycles,
         timeout_ms,
+    ))
+}
+
+/// Parse an optional bounded integer field with the one-message
+/// discipline: the error names the field and the full range.
+fn parse_bounded_u64(
+    value: &toml::Value,
+    field: &str,
+    min: u64,
+    max: u64,
+) -> Result<u64, ConfigError> {
+    let range = format!("must be an integer between {min} and {max}");
+    match value {
+        toml::Value::Integer(int) if *int >= 0 && (*int as u64) >= min && (*int as u64) <= max => {
+            Ok(*int as u64)
+        }
+        _ => Err(invalid_value(field, range)),
+    }
+}
+
+/// Parse the optional `[compute]` section (agent-code execution).
+/// Enabling the surface is the operator's acknowledgement of
+/// confined code execution, so an enabled section must name its
+/// interpreter argv; every number is bounded here so an invalid
+/// section can never reach a run.
+fn parse_compute(
+    table: Option<&toml::map::Map<String, toml::Value>>,
+) -> Result<ComputeConfig, ConfigError> {
+    const KNOWN: &[&str] = &["enabled", "interpreter", "output_bytes_max", "timeout_ms"];
+    let defaults = ComputeConfig::default();
+    let Some(table) = table else {
+        return Ok(defaults);
+    };
+    reject_unknown_keys(table, KNOWN, "compute")?;
+    let enabled = match table.get("enabled") {
+        Some(value) => parse_bool(value, "compute.enabled")?,
+        None => defaults.enabled(),
+    };
+    let interpreter = match table.get("interpreter") {
+        Some(value) => parse_argv(value, "compute.interpreter")?,
+        None => defaults.interpreter().to_vec(),
+    };
+    if interpreter.len() > COMPUTE_INTERPRETER_ELEMENTS_MAX {
+        return Err(invalid_value(
+            "compute.interpreter",
+            format!("must name at most {COMPUTE_INTERPRETER_ELEMENTS_MAX} argv elements"),
+        ));
+    }
+    for element in &interpreter {
+        if element.is_empty() || element.chars().count() > COMPUTE_INTERPRETER_ELEMENT_CHARS_MAX {
+            return Err(invalid_value(
+                "compute.interpreter",
+                format!(
+                    "elements must be nonempty and at most {COMPUTE_INTERPRETER_ELEMENT_CHARS_MAX} characters"
+                ),
+            ));
+        }
+    }
+    let timeout_ms = match table.get("timeout_ms") {
+        Some(value) => parse_bounded_u64(
+            value,
+            "compute.timeout_ms",
+            COMPUTE_TIMEOUT_MS_MIN,
+            COMPUTE_TIMEOUT_MS_MAX,
+        )?,
+        None => defaults.timeout_ms(),
+    };
+    let output_bytes_max = match table.get("output_bytes_max") {
+        Some(value) => parse_bounded_u64(
+            value,
+            "compute.output_bytes_max",
+            COMPUTE_OUTPUT_BYTES_MIN,
+            COMPUTE_OUTPUT_BYTES_MAX,
+        )?,
+        None => defaults.output_bytes_max(),
+    };
+    if enabled && interpreter.is_empty() {
+        return Err(invalid_value(
+            "compute.interpreter",
+            "must name the interpreter argv when compute is enabled",
+        ));
+    }
+    Ok(ComputeConfig::validated(
+        enabled,
+        interpreter,
+        timeout_ms,
+        output_bytes_max,
     ))
 }
 
@@ -2110,5 +2203,85 @@ mod tests {
         })
         .expect("config at exactly the cap must pass the size gate");
         assert!(cfg.checks().is_empty());
+    }
+
+    #[test]
+    fn compute_absent_defaults_to_disabled() {
+        // Validation: no [compute] section — the surface stays off
+        // and the bounds sit at their defaults.
+        let dir = test_dir("compute-absent");
+        let cfg = load_text(&dir, "").expect("empty config loads");
+        assert!(!cfg.compute().enabled());
+        assert!(cfg.compute().interpreter().is_empty());
+        assert_eq!(cfg.compute().timeout_ms(), COMPUTE_TIMEOUT_MS_DEFAULT);
+        assert_eq!(
+            cfg.compute().output_bytes_max(),
+            COMPUTE_OUTPUT_BYTES_DEFAULT
+        );
+    }
+
+    #[test]
+    fn compute_full_section_parses() {
+        // Validation: an enabled section with every field set loads
+        // with exactly those values.
+        let dir = test_dir("compute-full");
+        let cfg = load_text(
+            &dir,
+            "[compute]\nenabled = true\ninterpreter = [\"python3\", \"-I\"]\ntimeout_ms = 5000\noutput_bytes_max = 1024\n",
+        )
+        .expect("compute config loads");
+        assert!(cfg.compute().enabled());
+        assert_eq!(
+            cfg.compute().interpreter(),
+            ["python3".to_owned(), "-I".to_owned()]
+        );
+        assert_eq!(cfg.compute().timeout_ms(), 5000);
+        assert_eq!(cfg.compute().output_bytes_max(), 1024);
+    }
+
+    #[test]
+    fn compute_enabled_without_interpreter_fails() {
+        // Adversarial: enabling code execution without naming the
+        // interpreter argv is refused at load.
+        let dir = test_dir("compute-no-interpreter");
+        let err = load_text(&dir, "[compute]\nenabled = true\n")
+            .expect_err("enabled without interpreter must fail");
+        assert!(
+            err.to_string().contains("compute.interpreter"),
+            "error names the field: {err}"
+        );
+    }
+
+    #[test]
+    fn compute_unknown_key_fails() {
+        // Adversarial: an unknown key in the section fails closed.
+        let dir = test_dir("compute-unknown-key");
+        load_text(
+            &dir,
+            "[compute]\nenabled = true\ninterpreter = [\"python3\"]\nshell = true\n",
+        )
+        .expect_err("unknown compute key must fail");
+    }
+
+    #[test]
+    fn compute_out_of_range_numbers_fail() {
+        // Adversarial: deadlines and caps outside their bounds are
+        // refused at load, in both directions.
+        let dir = test_dir("compute-range");
+        load_text(
+            &dir,
+            "[compute]\nenabled = true\ninterpreter = [\"python3\"]\ntimeout_ms = 99\n",
+        )
+        .expect_err("timeout below the minimum must fail");
+        load_text(
+            &dir,
+            "[compute]\nenabled = true\ninterpreter = [\"python3\"]\ntimeout_ms = 300001\n",
+        )
+        .expect_err("timeout above the maximum must fail");
+        load_text(
+            &dir,
+            "[compute]\nenabled = true\ninterpreter = [\"python3\"]\noutput_bytes_max = 255\n",
+        )
+        .expect_err("output cap below the minimum must fail");
     }
 }
