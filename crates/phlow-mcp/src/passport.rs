@@ -90,6 +90,7 @@ pub const LABEL_BUNDLES: &[(&str, &[&str])] = &[
             "flow_attention_focus",
             "flow_attention_alignment",
             "flow_attention_decide",
+            "flow_attention_lease",
         ],
     ),
     ("run", &["flow_status", "flow_check", "flow_run"]),

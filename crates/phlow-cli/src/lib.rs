@@ -389,6 +389,41 @@ fn serve(runtime: wiring::ProductionRuntime) -> Result<i32, String> {
         },
         Err(_) => false,
     };
+    // Bloch lease export (bloch connection audit B2, Owner
+    // ruling 2026-12-14): enabled only when the operator names
+    // the lease export file in the environment. The board is
+    // bloch's lease issuer (its SPEC §9.2): `flow_attention_lease`
+    // mints leases into the export file bloch's serve policy
+    // reads via `--leases`. Roots name the repos bloch serves —
+    // the same list the bloch serve invocation takes as `--root`.
+    // A leases file without roots (or an empty root list) is a
+    // startup error, never a silent disable; with the variable
+    // unset the server behaves exactly as it did before the
+    // export existed.
+    if let Ok(leases_file) = std::env::var("PHLOW_BLOCH_LEASES_FILE") {
+        let roots_raw = std::env::var("PHLOW_BLOCH_ROOTS").map_err(|_| {
+            "PHLOW_BLOCH_LEASES_FILE is set but PHLOW_BLOCH_ROOTS is not:              the export needs the registered bloch repo roots"
+                .to_owned()
+        })?;
+        let roots: Vec<std::path::PathBuf> = roots_raw
+            .split(':')
+            .filter(|part| !part.trim().is_empty())
+            .map(std::path::PathBuf::from)
+            .collect();
+        if roots.is_empty() {
+            return Err(
+                "PHLOW_BLOCH_ROOTS names no roots: the lease export cannot resolve repos"
+                    .to_owned(),
+            );
+        }
+        let bloch_bin = std::env::var("PHLOW_BLOCH_BIN")
+            .unwrap_or_else(|_| "/opt/bloch/bin/bloch".to_owned());
+        server.set_lease_export(phlow_mcp::LeaseExport::new(
+            std::path::PathBuf::from(bloch_bin),
+            std::path::PathBuf::from(leases_file),
+            roots,
+        ));
+    }
     match phlow_mcp::serve_stdio_with_task_approval(server, require_task_approval) {
         Ok(()) => Ok(0),
         Err(error) => Err(error.to_string()),

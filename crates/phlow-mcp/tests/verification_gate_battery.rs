@@ -66,6 +66,9 @@ name = "flow_attention_alignment"
 
 [[tools]]
 name = "flow_attention_decide"
+
+[[tools]]
+name = "flow_attention_lease"
 "#;
 
 /// The status shape `phlow-runtime`'s `status()` builds

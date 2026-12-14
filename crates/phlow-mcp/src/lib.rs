@@ -43,6 +43,7 @@ pub mod guard;
 pub mod handler;
 pub mod hybrid;
 pub mod json_ascii;
+pub mod lease;
 pub mod passport;
 pub mod progress;
 pub mod protocol;
@@ -69,6 +70,7 @@ pub use guard::{GuardAction, classify};
 pub use handler::{PhlowHandler, serve_stdio, serve_stdio_with_task_approval};
 pub use hybrid::HybridGate;
 pub use json_ascii::{DumpsError, dumps};
+pub use lease::LeaseExport;
 pub use passport::{
     AdvisoryInspector, Annotation, Claims, LABEL_BUNDLES, META_PASSPORT, META_PASSPORT_NONCE,
     PassportCall, PassportCeiling, PassportGate, bundle_tools, issue_token, verify_token,

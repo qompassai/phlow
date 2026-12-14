@@ -28,6 +28,7 @@ use crate::protocol::{self, INTERNAL_ERROR, INVALID_PARAMS};
 use crate::receipt::ReceiptIssuer;
 use crate::schema::validate_arguments;
 use crate::trajectory::{self, TrajectoryGate};
+use crate::lease::LeaseExport;
 use phlow_attention::{Focus, FocusBoard};
 use phlow_phlowgard::Decision;
 use phlow_phlowgard::triple_record::TripleRecorder;
@@ -150,6 +151,12 @@ pub struct McpServer<R: McpRuntime> {
     /// matter), and the gates record every proposal and its
     /// resolution. `None` = off: dispatch is byte-identical.
     triple: Option<(Arc<TripleRecorder>, String)>,
+    /// The bloch lease export (the board as issuer, bloch SPEC
+    /// §9.2). `None` = no export configured: `flow_attention_lease`
+    /// refuses, exactly as it did before the export existed. When
+    /// set, issuance mints leases for the caller's own identity
+    /// into the export file bloch's serve policy reads.
+    lease_export: Option<LeaseExport>,
 }
 
 impl<R: McpRuntime> McpServer<R> {
@@ -163,6 +170,7 @@ impl<R: McpRuntime> McpServer<R> {
             hybrid_gate: None,
             receipt_issuer: None,
             triple: None,
+            lease_export: None,
         }
     }
 
@@ -253,6 +261,18 @@ impl<R: McpRuntime> McpServer<R> {
     /// The configured trajectory gate, if any.
     pub fn trajectory_gate(&self) -> Option<&TrajectoryGate> {
         self.trajectory_gate.as_ref()
+    }
+
+    /// Configure the bloch lease export. Operator-side act:
+    /// the export's paths and roots come from operator
+    /// configuration, never from the client being served.
+    pub fn set_lease_export(&mut self, export: LeaseExport) {
+        self.lease_export = Some(export);
+    }
+
+    /// The configured bloch lease export, if any.
+    pub fn lease_export(&self) -> Option<&LeaseExport> {
+        self.lease_export.as_ref()
     }
 
     /// Replace the attention board with a shared one, so the
@@ -623,6 +643,27 @@ impl<R: McpRuntime> McpServer<R> {
     ) -> Result<Value, String> {
         let caller =
             caller.ok_or_else(|| "attention tools require an identified client".to_owned())?;
+        if name == "flow_attention_lease" {
+            // Issuance: the holder is the caller (identity from
+            // the transport, never the payload — the board's
+            // anti-spoofing law applied to the export).
+            let export = self.lease_export.as_ref().ok_or_else(|| {
+                "no bloch lease export configured on this server".to_owned()
+            })?;
+            let repo = args
+                .get("repo")
+                .and_then(|value| value.as_str())
+                .ok_or_else(|| "repo argument is required".to_owned())?;
+            let ttl_seconds = match args.get("ttl_seconds") {
+                None => None,
+                Some(value) => Some(
+                    value
+                        .as_i64()
+                        .ok_or_else(|| "ttl_seconds must be an integer".to_owned())?,
+                ),
+            };
+            return export.issue(caller, repo, ttl_seconds);
+        }
         let mut board = self.board.lock().expect("attention board lock");
         match name {
             "flow_attention_publish" => {
@@ -947,6 +988,35 @@ mod tests {
         assert_eq!(
             result["error"],
             "attention tools require an identified client"
+        );
+    }
+
+    #[test]
+    fn lease_tool_fails_closed_without_identity_or_export() {
+        // No caller identity: the same refusal as every other
+        // attention tool — a lease is never minted anonymously.
+        let mut server = server();
+        let (result, is_error) = result_of(server.call_tool(
+            "flow_attention_lease",
+            &serde_json::json!({"repo": "repo_a"}),
+            None,
+        ));
+        assert!(is_error);
+        assert_eq!(
+            result["error"],
+            "attention tools require an identified client"
+        );
+        // Identified caller, but the operator configured no
+        // export on this server: refused, nothing written.
+        let (result, is_error) = result_of(server.call_tool(
+            "flow_attention_lease",
+            &serde_json::json!({"repo": "repo_a"}),
+            Some("alice"),
+        ));
+        assert!(is_error);
+        assert_eq!(
+            result["error"],
+            "no bloch lease export configured on this server"
         );
     }
 

@@ -204,6 +204,27 @@ static TOOL_SPECS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
                 .idempotent(false)
                 .open_world(false),
         },
+        ToolSpec {
+            name: "flow_attention_lease",
+            description: "Mint a bloch attention lease for your own caller identity on a repo: reads bloch's current fencing generation via tracker_state and writes the lease into the board export file bloch's serve policy reads (explicit issuance act; expiry hours-bounded, default 4h, max 12h)",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string"},
+                    "ttl_seconds": {"type": "integer"},
+                },
+                "required": ["repo"],
+                "additionalProperties": false,
+            }),
+            // Issuance mutates the lease export file; it is not
+            // idempotent — a repeat call re-reads the generation
+            // and replaces the caller's lease with a fresh expiry.
+            annotations: ToolAnnotations::new()
+                .read_only(false)
+                .destructive(false)
+                .idempotent(false)
+                .open_world(false),
+        },
     ]
 });
 
@@ -264,10 +285,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tool_catalog_is_the_seven_tool_surface() {
+    fn tool_catalog_is_the_eight_tool_surface() {
         // The first three tools mirror Python `flow serve`; the four
         // `flow_attention_*` tools are the Rust port's joint-attention
-        // extension (crate `phlow-attention`) and have no Python twin.
+        // extension (crate `phlow-attention`) and have no Python twin;
+        // `flow_attention_lease` is the bloch lease export (the board
+        // as issuer, bloch SPEC §9.2) and likewise has no Python twin.
         let specs = tool_specs();
         assert_eq!(
             specs.iter().map(|s| s.name).collect::<Vec<_>>(),
@@ -278,7 +301,8 @@ mod tests {
                 "flow_attention_alignment",
                 "flow_attention_decide",
                 "flow_attention_focus",
-                "flow_attention_publish"
+                "flow_attention_publish",
+                "flow_attention_lease"
             ]
         );
         assert_eq!(
@@ -313,7 +337,7 @@ mod tests {
     #[test]
     fn rmcp_tools_match_the_catalog() {
         let tools = rmcp_tools();
-        assert_eq!(tools.len(), 7);
+        assert_eq!(tools.len(), 8);
         for (tool, spec) in tools.iter().zip(tool_specs()) {
             assert_eq!(tool.name, spec.name);
             assert_eq!(

@@ -74,6 +74,9 @@ name = "flow_attention_alignment"
 [[tools]]
 name = "flow_attention_decide"
 requires = { effects_contains = ["run-spent"] }
+
+[[tools]]
+name = "flow_attention_lease"
 "#;
 
 static NONCE_SEQ: AtomicUsize = AtomicUsize::new(0);
