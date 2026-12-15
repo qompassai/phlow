@@ -935,9 +935,7 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
             };
             let builtin: std::collections::BTreeSet<String> = schemas
                 .iter()
-                .filter_map(|schema| {
-                    schema["function"]["name"].as_str().map(str::to_owned)
-                })
+                .filter_map(|schema| schema["function"]["name"].as_str().map(str::to_owned))
                 .collect();
             for schema in host.schemas_for_role(model_role) {
                 let name = schema["function"]["name"].as_str().unwrap_or("");
@@ -1180,9 +1178,10 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
                 "Tool arguments must be an object".to_owned(),
             ));
         };
-        let host = self.mcp_host.as_mut().ok_or_else(|| {
-            RuntimeError::Invalid("Unknown tool".to_owned())
-        })?;
+        let host = self
+            .mcp_host
+            .as_mut()
+            .ok_or_else(|| RuntimeError::Invalid("Unknown tool".to_owned()))?;
         let projected = host
             .call(name, map, &self.workspace)
             .map_err(|error| RuntimeError::Invalid(error.to_string()))?;

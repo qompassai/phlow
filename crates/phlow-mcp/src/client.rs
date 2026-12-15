@@ -481,9 +481,7 @@ impl McpClient {
     ///
     /// Returns [`ClientError`] when the peer cannot be reached
     /// or answers out of protocol.
-    pub fn list_tool_catalog(
-        &mut self,
-    ) -> Result<Vec<rmcp::model::Tool>, ClientError> {
+    pub fn list_tool_catalog(&mut self) -> Result<Vec<rmcp::model::Tool>, ClientError> {
         let mut tools = Vec::new();
         let mut cursor: Option<String> = None;
         loop {

@@ -34,8 +34,8 @@ mod mcp;
 mod model;
 
 pub use error::ConfigError;
-pub use mcp::{McpConfig, McpServerConfig, McpToolPolicy};
 pub use load::{CONFIG_FILE_BYTES_MAX, LoadOptions, load_config};
+pub use mcp::{McpConfig, McpServerConfig, McpToolPolicy};
 pub use model::{
     AGENT_MAX_CONTEXT_CHARS_MAX, AGENT_MAX_CONTEXT_CHARS_MIN, AGENT_MAX_CYCLES_MAX,
     AGENT_MAX_CYCLES_MIN, AGENT_MAX_ITERATIONS_MAX, AGENT_MAX_ITERATIONS_MIN,

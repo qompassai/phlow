@@ -55,7 +55,7 @@ pub mod trajectory;
 pub use client::{
     ClientError, FRAME_BYTES_MAX, McpClient, McpServerConfig, load_profile, parse_profile,
 };
-pub use client_admission::{AdmittedTool, AdmissionError, admit, check_schema, wire_arguments};
+pub use client_admission::{AdmissionError, AdmittedTool, admit, check_schema, wire_arguments};
 pub use client_host::{HostError, McpToolHost};
 pub use client_policy::{ReadAdmission, ReadScope, classify_read};
 pub use client_projection::{ProjectedResult, ProjectionError};

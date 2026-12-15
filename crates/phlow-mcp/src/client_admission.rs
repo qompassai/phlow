@@ -94,8 +94,7 @@ pub fn admit(
         let Some(policy) = config.tools().get(tool.name.as_ref()) else {
             continue;
         };
-        let admission =
-            classify_read(scope, tool).map_err(|_| AdmissionError::Policy)?;
+        let admission = classify_read(scope, tool).map_err(|_| AdmissionError::Policy)?;
         if tool
             .description
             .as_ref()
@@ -276,10 +275,7 @@ pub fn wire_arguments(
     workspace: &phlow_workspace::Workspace,
     schema: &Value,
 ) -> Result<Map<String, Value>, AdmissionError> {
-    let policy = config
-        .tools()
-        .get(name)
-        .ok_or(AdmissionError::Policy)?;
+    let policy = config.tools().get(name).ok_or(AdmissionError::Policy)?;
     if args.contains_key(policy.bind_workspace())
         || policy.fixed_args().keys().any(|key| args.contains_key(key))
     {

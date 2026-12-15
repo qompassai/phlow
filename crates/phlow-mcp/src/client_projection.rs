@@ -135,11 +135,7 @@ pub(crate) fn project(
 
 /// Build the two views for a call that failed before projection.
 /// Both views are the same metadata envelope; no payload.
-pub(crate) fn error_views(
-    server: &str,
-    code: &str,
-    outcome_unknown: bool,
-) -> ProjectedResult {
+pub(crate) fn error_views(server: &str, code: &str, outcome_unknown: bool) -> ProjectedResult {
     let metadata = json!({"server":server,"tool":null,"call_id":null,"generation":null,
         "status":"error","is_error":true,"code":code,"complete":false,
         "truncated":false,"verification":"unverified","received_bytes":null,
@@ -195,9 +191,9 @@ fn actions(model: &mut Value, body: &Value) -> Result<(), ProjectionError> {
             return Err(ProjectionError::Rejected);
         }
         let title = action["title"].as_str().ok_or(ProjectionError::Rejected)?;
-        let kind = action
-            .get("kind")
-            .map_or(Ok(""), |kind| kind.as_str().ok_or(ProjectionError::Rejected))?;
+        let kind = action.get("kind").map_or(Ok(""), |kind| {
+            kind.as_str().ok_or(ProjectionError::Rejected)
+        })?;
         let title = redact_credentials(title).replace(['\n', '\r'], " ");
         let kind = redact_credentials(kind).replace(['\n', '\r'], " ");
         let short_title = prefix(&title, TITLE_BYTES_MAX);

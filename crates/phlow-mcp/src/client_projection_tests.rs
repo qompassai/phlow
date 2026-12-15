@@ -67,7 +67,10 @@ fn error_views_carry_the_same_metadata_for_model_and_report() {
 
 #[test]
 fn escaping_unicode_and_line_overflow_cannot_exceed_the_model_cap() {
-    for input in ["\0\"🦀".repeat(1000), "line\n".repeat(CONTENT_LINES_MAX + 1)] {
+    for input in [
+        "\0\"🦀".repeat(1000),
+        "line\n".repeat(CONTENT_LINES_MAX + 1),
+    ] {
         let views = project("theodolite", "diagnostics", text(&input), 1, 1, 8192).unwrap();
         assert!(serde_json::to_vec(views.model()).unwrap().len() <= MODEL_BYTES_MAX);
         let retained = views.model()["preview"].as_str().unwrap();

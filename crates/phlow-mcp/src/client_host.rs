@@ -31,7 +31,7 @@ use phlow_workspace::Workspace;
 use serde_json::{Map, Value, json};
 
 use crate::client::{ClientError, McpClient, McpServerConfig as ClientServerConfig};
-use crate::client_admission::{AdmittedTool, AdmissionError, admit, wire_arguments};
+use crate::client_admission::{AdmissionError, AdmittedTool, admit, wire_arguments};
 use crate::client_policy::ReadScope;
 use crate::client_projection::{ProjectedResult, ProjectionError, error_views, project};
 
@@ -128,7 +128,10 @@ impl McpToolHost {
 
     /// Names of the enabled registered servers, in config order.
     pub fn server_names(&self) -> Vec<&str> {
-        self.servers.iter().map(|session| session.name.as_str()).collect()
+        self.servers
+            .iter()
+            .map(|session| session.name.as_str())
+            .collect()
     }
 
     /// Whether any admitted server exposes `name`. Meaningful
@@ -194,23 +197,16 @@ impl McpToolHost {
         let tool = admitted
             .get(name)
             .ok_or_else(|| HostError::UnknownTool(name.to_owned()))?;
-        let wired = wire_arguments(
-            &session.registration,
-            name,
-            args,
-            workspace,
-            &tool.schema,
-        )
-        .map_err(HostError::Arguments)?;
+        let wired = wire_arguments(&session.registration, name, args, workspace, &tool.schema)
+            .map_err(HostError::Arguments)?;
         let timeout = Duration::from_millis(session.registration.timeout_ms());
         session.call_id = session.call_id.wrapping_add(1);
         let call_id = session.call_id;
         let generation = session.generation;
         let server_name = session.name.clone();
-        let client = session
-            .client
-            .as_mut()
-            .ok_or_else(|| HostError::Registration(format!("server '{server_name}' not connected")))?;
+        let client = session.client.as_mut().ok_or_else(|| {
+            HostError::Registration(format!("server '{server_name}' not connected"))
+        })?;
         let (result, received) = match client.call_tool_raw(name, wired, timeout) {
             Ok(pair) => pair,
             Err(error) => {
@@ -256,11 +252,12 @@ impl McpToolHost {
             self.remember_failure(index, &error);
             error
         })?;
-        let admitted = admit(&registration, self.servers[index].scope, &catalog).map_err(|error| {
-            let error = HostError::Admission(error);
-            self.remember_failure(index, &error);
-            error
-        })?;
+        let admitted =
+            admit(&registration, self.servers[index].scope, &catalog).map_err(|error| {
+                let error = HostError::Admission(error);
+                self.remember_failure(index, &error);
+                error
+            })?;
         // Fail closed on a name another server already exposed.
         for name in admitted.keys() {
             if let Some(&owner) = self.exposed.get(name)
@@ -372,10 +369,8 @@ for line in sys.stdin:
 "#;
 
     fn test_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "phlow-mcp-host-test-{}-{name}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("phlow-mcp-host-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::canonicalize(&dir).unwrap()
@@ -471,11 +466,7 @@ for line in sys.stdin:
             json!({"path": "ok.txt", "mode": "full"}),
             json!({"path": "../escape.txt"}),
         ] {
-            let refused = host.call(
-                "echo_read",
-                args.as_object().unwrap().clone(),
-                &workspace,
-            );
+            let refused = host.call("echo_read", args.as_object().unwrap().clone(), &workspace);
             assert!(matches!(refused, Err(HostError::Arguments(_))), "{args}");
         }
         assert!(matches!(
@@ -500,11 +491,7 @@ for line in sys.stdin:
 /// the admitted schema minus the host-bound properties (the
 /// workspace binding and every fixed arg), in properties and
 /// in `required` alike.
-fn model_parameters(
-    registration: &McpServerConfig,
-    name: &str,
-    schema: &Value,
-) -> Value {
+fn model_parameters(registration: &McpServerConfig, name: &str, schema: &Value) -> Value {
     let Some(policy) = registration.tools().get(name) else {
         return schema.clone();
     };
@@ -519,10 +506,7 @@ fn model_parameters(
             properties.remove(*key);
         }
     }
-    if let Some(required) = parameters
-        .get_mut("required")
-        .and_then(Value::as_array_mut)
-    {
+    if let Some(required) = parameters.get_mut("required").and_then(Value::as_array_mut) {
         required.retain(|key| !key.as_str().is_some_and(|key| bound.contains(key)));
     }
     parameters
