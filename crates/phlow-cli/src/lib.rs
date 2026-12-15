@@ -183,6 +183,9 @@ fn dispatch(cli: &Cli) -> Result<i32, String> {
     // /context report computes its arithmetic from the operator
     // configuration itself.
     let tui_config = config.clone();
+    // Captured before `config` moves into the runtime: the P1b
+    // tool host is built from the operator's MCP registrations.
+    let mcp_config = config.mcp().clone();
     // PH-1: the outcome store lives beside the operator config (the
     // feedback store's home). Captured before `config` moves into the
     // runtime. With no config file there is no phlow home to record
@@ -221,6 +224,17 @@ fn dispatch(cli: &Cli) -> Result<i32, String> {
     runtime.set_attention_gate(phlow_runtime::attention::AttentionGate::with_fresh_board(
         "phlow",
     ));
+    // P1b: register the operator's external MCP servers with the
+    // runtime. The host connects lazily per server, admits each
+    // discovered catalog under policy, and exposes only admitted
+    // tools to the roles each registration names. With no enabled
+    // registration nothing is installed and behaviour is unchanged.
+    if mcp_config.servers().values().any(|server| server.enabled()) {
+        runtime.set_mcp_tool_host(phlow_mcp::McpToolHost::from_config(
+            &mcp_config,
+            &mcp_read_scope,
+        ));
+    }
 
     match &cli.command {
         Some(Commands::Serve) => serve(runtime),
@@ -255,6 +269,26 @@ fn dispatch(cli: &Cli) -> Result<i32, String> {
 /// Map a report's `status` field to an exit code:
 /// 0 when `status == "ok"`, 1 otherwise. Mirrors Python's
 /// `return 0 if result.get("status") == "ok" else 1`.
+/// Select one registration's read scope (D-1430). The reviewed
+/// theodolite scope is granted only when the registration's
+/// executable is, by canonical path identity, the installed
+/// theodolite bridge — never by server name or self-description.
+/// Every other registration gets the annotations scope, where
+/// each tool must carry explicit read-only annotations.
+fn mcp_read_scope(server: &phlow_config::McpServerConfig) -> phlow_mcp::ReadScope {
+    let installed = std::path::Path::new("/opt/theodolite/bin/theodolite");
+    let identity = server.argv().first().is_some_and(|argv0| {
+        let registered = std::fs::canonicalize(argv0);
+        let installed = std::fs::canonicalize(installed);
+        matches!((registered, installed), (Ok(a), Ok(b)) if a == b)
+    });
+    if identity {
+        phlow_mcp::ReadScope::ReviewedTheodolite
+    } else {
+        phlow_mcp::ReadScope::Annotations
+    }
+}
+
 fn report_exit_code(result: &Value) -> i32 {
     match result.get("status") {
         Some(Value::String(status)) if status == "ok" => 0,

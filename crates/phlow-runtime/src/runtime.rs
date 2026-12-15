@@ -573,6 +573,11 @@ pub struct Runtime<L: LlmTransport, E: EditorTransport> {
     /// one via [`Runtime::set_provenance_gate`]. Consulted at
     /// every tool dispatch; see that setter.
     provenance_gate: Option<phlow_mcp::TrajectoryGate>,
+    /// The external MCP tool host, when the embedding installed
+    /// one via [`Runtime::set_mcp_tool_host`]. Its admitted tools
+    /// join [`Runtime::schemas`] for their configured roles and
+    /// dispatch through policy; see [`phlow_mcp::McpToolHost`].
+    mcp_host: Option<phlow_mcp::McpToolHost>,
     /// The most recent intake approval and admission, held for resume
     /// revalidation. Set by `intake_task`; see [`crate::intake`].
     intake_approval: Option<crate::intake::Approval>,
@@ -685,6 +690,7 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
             served_models: ServedModels::Unprobed,
             attention_gate: None,
             provenance_gate: None,
+            mcp_host: None,
             intake_approval: None,
             intake_admission: None,
             run_model_override: None,
@@ -858,6 +864,17 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
         self.provenance_gate = Some(gate);
     }
 
+    /// Install the external MCP tool host (P1b). The host owns
+    /// the operator-registered external servers; their admitted
+    /// tools join [`Runtime::schemas`] for the roles each
+    /// registration names, and calls dispatch through the host's
+    /// admission, wiring, and projection policy. No host is
+    /// installed by default, and a runtime without one behaves
+    /// exactly as it did before this wiring.
+    pub fn set_mcp_tool_host(&mut self, host: phlow_mcp::McpToolHost) {
+        self.mcp_host = Some(host);
+    }
+
     /// The provenance gate's session events for this runtime (the
     /// audit surface, provenance records included), when a gate
     /// is installed and its session exists.
@@ -909,7 +926,27 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
 
     /// The tool schemas visible to `role`, mirroring `Runtime.schemas`.
     pub fn schemas(&mut self, role: &str) -> Vec<Value> {
-        schemas_for_role(role, self.config.trusted(), &self.editor.schemas())
+        let mut schemas = schemas_for_role(role, self.config.trusted(), &self.editor.schemas());
+        if let Some(host) = &mut self.mcp_host {
+            let model_role = match role {
+                "planner" => ModelRole::Planner,
+                "reviewer" => ModelRole::Reviewer,
+                _ => ModelRole::Coder,
+            };
+            let builtin: std::collections::BTreeSet<String> = schemas
+                .iter()
+                .filter_map(|schema| {
+                    schema["function"]["name"].as_str().map(str::to_owned)
+                })
+                .collect();
+            for schema in host.schemas_for_role(model_role) {
+                let name = schema["function"]["name"].as_str().unwrap_or("");
+                if !builtin.contains(name) {
+                    schemas.push(schema);
+                }
+            }
+        }
+        schemas
     }
 
     /// This run's changed files, sorted. Mirrors Python's
@@ -1122,8 +1159,34 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
             _ if phlow_editor::contract::EDITOR_TOOLS.contains(&name) => {
                 self.editor_tool(name, args)
             }
+            _ if self
+                .mcp_host
+                .as_ref()
+                .is_some_and(|host| host.has_tool(name)) =>
+            {
+                self.mcp_tool(name, args)
+            }
             _ => Err(RuntimeError::Invalid("Unknown tool".to_owned())),
         }
+    }
+
+    /// One external MCP tool call through the installed host:
+    /// argument wiring, the wire call, and result projection all
+    /// happen inside the host's policy boundary; the runtime
+    /// hands the model the projected model view only.
+    fn mcp_tool(&mut self, name: &str, args: &Value) -> Result<Value, RuntimeError> {
+        let Value::Object(map) = args.clone() else {
+            return Err(RuntimeError::Invalid(
+                "Tool arguments must be an object".to_owned(),
+            ));
+        };
+        let host = self.mcp_host.as_mut().ok_or_else(|| {
+            RuntimeError::Invalid("Unknown tool".to_owned())
+        })?;
+        let projected = host
+            .call(name, map, &self.workspace)
+            .map_err(|error| RuntimeError::Invalid(error.to_string()))?;
+        Ok(projected.model().clone())
     }
 
     /// `file_read`/`file_write` when the editor bridge is configured: the
