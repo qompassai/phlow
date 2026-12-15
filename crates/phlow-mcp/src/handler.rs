@@ -885,7 +885,7 @@ mod tests {
     fn server_info_meta_names_flow() {
         let meta = server_info_meta();
         let info = &meta[META_SERVER_INFO];
-        assert_eq!(info["name"], "flow");
+        assert_eq!(info["name"], "phlow");
         assert_eq!(info["version"], SERVER_VERSION);
     }
 

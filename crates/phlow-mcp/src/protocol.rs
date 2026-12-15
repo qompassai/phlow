@@ -44,9 +44,10 @@ pub const CACHE_TTL_MS: u64 = 3_600_000;
 pub const CACHE_SCOPE: &str = "public";
 /// Largest accepted frame: 1 MiB, matching the Python server.
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
-/// `serverInfo.name` is `"flow"` for compatibility with existing
-/// clients, even though the repository is now named `phlow`.
-pub const SERVER_NAME: &str = "flow";
+/// `serverInfo.name` is `"phlow"`, the lowercase bare product name
+/// (fleet server-name convention, Owner ruling 2026-12-15). The
+/// `flow_*` tool wire names are unchanged.
+pub const SERVER_NAME: &str = "phlow";
 /// Server version reported in `serverInfo`. Single-sourced from
 /// the crate version (named delta, 2026-12-02): the literal "1.0.0"
 /// predated the dev-register correction that set the crate to the
