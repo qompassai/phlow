@@ -856,6 +856,7 @@ pub struct FlowConfig {
     pregate: PreGateConfig,
     context: ContextConfig,
     checks: BTreeMap<String, CheckConfig>,
+    mcp: crate::McpConfig,
     workspace_dir: PathBuf,
     trusted: bool,
     config_path: Option<PathBuf>,
@@ -873,6 +874,7 @@ impl FlowConfig {
         pregate: PreGateConfig,
         context: ContextConfig,
         checks: BTreeMap<String, CheckConfig>,
+        mcp: crate::McpConfig,
         workspace_dir: PathBuf,
         trusted: bool,
         config_path: Option<PathBuf>,
@@ -892,6 +894,7 @@ impl FlowConfig {
             pregate,
             context,
             checks,
+            mcp,
             workspace_dir,
             trusted,
             config_path,
@@ -938,6 +941,10 @@ impl FlowConfig {
     /// Named checks, sorted by name for deterministic iteration.
     pub fn checks(&self) -> &BTreeMap<String, CheckConfig> {
         &self.checks
+    }
+    /// Frozen MCP registrations. No connection or process is created by loading.
+    pub fn mcp(&self) -> &crate::McpConfig {
+        &self.mcp
     }
     /// Resolved absolute workspace directory; guaranteed to exist.
     pub fn workspace_dir(&self) -> &PathBuf {
@@ -1009,6 +1016,7 @@ mod tests {
             PreGateConfig::default(),
             ContextConfig::default(),
             BTreeMap::new(),
+            crate::McpConfig::default(),
             PathBuf::from("/tmp"),
             false,
             None,

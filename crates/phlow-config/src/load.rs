@@ -56,6 +56,7 @@ const ROOT_KEYS: &[&str] = &[
     "pregate",
     "context",
     "checks",
+    "mcp",
 ];
 
 /// `at` label for root-level unknown options, naming the legacy keys the
@@ -166,6 +167,11 @@ pub fn load_config(options: &LoadOptions) -> Result<FlowConfig, ConfigError> {
         });
     }
 
+    // 5b. MCP registrations anchor to the resolved workspace: their cwd
+    //     and workspace must equal the run root, so they are validated
+    //     only after anchoring.
+    let mcp = crate::mcp::parse(raw.get("mcp"), &workspace_dir, explicit)?;
+
     // 6. `--model` override: replaces ollama.model and clears every role.
     if let Some(model) = &options.model
         && model.trim().is_empty()
@@ -211,6 +217,7 @@ pub fn load_config(options: &LoadOptions) -> Result<FlowConfig, ConfigError> {
         pregate,
         context,
         checks,
+        mcp,
         workspace_dir,
         options.trusted,
         config_path_opt,
@@ -1316,6 +1323,55 @@ mod tests {
 
     fn load_ok(dir: &Path, text: &str) -> FlowConfig {
         load_text(dir, text).expect("test config must load")
+    }
+
+    #[test]
+    fn mcp_load_anchors_after_workspace_override_and_freezes() {
+        let dir = test_dir("mcp-load");
+        let cfg = load_ok(&dir, "[mcp.servers.bridge]\nargv=['/bin/false']\n");
+        let server = &cfg.mcp().servers()["bridge"];
+        assert_eq!(server.cwd(), dir.canonicalize().unwrap());
+        assert!(!server.enabled());
+        write_config(
+            &dir,
+            "test.toml",
+            "[mcp.servers.bridge]\nargv=['/bin/true']\n",
+        );
+        assert_eq!(server.argv(), &["/bin/false"]);
+    }
+
+    #[test]
+    fn mcp_absent_keeps_existing_config_behavior() {
+        let dir = test_dir("mcp-absent");
+        let cfg = load_ok(&dir, "[ollama]\nmodel='existing-model'\n[mcp.servers]\n");
+        assert!(cfg.mcp().servers().is_empty());
+        assert_eq!(cfg.ollama().model(), "existing-model");
+    }
+
+    #[test]
+    fn mcp_disabled_entry_is_validated_through_loader() {
+        let dir = test_dir("mcp-invalid");
+        for text in [
+            "[mcp.servers.bridge]\nenabled=false\nargv=['relative']",
+            "[mcp]\nunknown=true",
+            "[mcp.servers.bridge]\nargv=['/bin/false']\n[mcp.servers.bridge.tools.x]\naccess='write'\nbind_workspace='workspace'",
+        ] {
+            assert!(load_text(&dir, text).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mcp_directory_symlink_escape_is_refused() {
+        let dir = test_dir("mcp-symlink");
+        std::os::unix::fs::symlink("/", dir.join("escape")).unwrap();
+        assert!(
+            load_text(
+                &dir,
+                "[mcp.servers.bridge]\nargv=['/bin/false']\ncwd='escape'"
+            )
+            .is_err()
+        );
     }
 
     #[test]
