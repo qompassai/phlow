@@ -15,6 +15,15 @@ phlow-attention = { version = "0.1.0", path = "../phlow-attention" }
 # Trajectory) the trajectory gate in src/trajectory.rs evaluates
 # per session at dispatch (SemFW follow-on, option A).
 phlow-phlowgard = { version = "0.1.0", path = "../phlow-phlowgard" }
+# phlow-config: the operator's MCP registrations ([mcp.servers.*])
+# the tool host serves; admission reads policy from the same types
+# the loader validated.
+phlow-config = { version = "0.1.0", path = "../phlow-config" }
+# phlow-llm: credential redaction for projected tool results.
+phlow-llm = { version = "0.2.0", path = "../phlow-llm" }
+# phlow-workspace: the workspace containment check argument
+# wiring validates path arguments against.
+phlow-workspace = { version = "0.2.0", path = "../phlow-workspace" }
 # phlow-json: the narrowing layer for params/arguments objects. Wire frames
 # are parsed with plain serde_json (the serve loop already caps frames at
 # 1 MiB); nesting past serde_json's own recursion limit is a parse error.

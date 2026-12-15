@@ -42,7 +42,7 @@ use rmcp::RoleClient;
 use rmcp::model::{
     CallToolRequest, CallToolRequestParams, ClientCapabilities, ClientConfig, ClientRequest,
     CustomRequest, ElicitationCapability, FormElicitationCapability, Implementation,
-    ListToolsRequest, ProtocolVersion, UrlElicitationCapability,
+    ListToolsRequest, PaginatedRequestParams, ProtocolVersion, UrlElicitationCapability,
 };
 use rmcp::service::{ClientInitializeError, PeerRequestOptions, RunningService, ServiceError};
 use rmcp::transport::TokioChildProcess;
@@ -469,6 +469,75 @@ impl McpClient {
             names.push(tool.name.clone().into_owned());
         }
         Ok(names)
+    }
+
+    /// List the peer's tools with their full catalog entries
+    /// (name, description, input schema, annotations), following
+    /// pagination. The policy boundary admits from this catalog;
+    /// the names-only [`Self::list_tools`] stays for consumers
+    /// that need no more.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError`] when the peer cannot be reached
+    /// or answers out of protocol.
+    pub fn list_tool_catalog(
+        &mut self,
+    ) -> Result<Vec<rmcp::model::Tool>, ClientError> {
+        let mut tools = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let result = self.send(
+                ClientRequest::ListToolsRequest(ListToolsRequest {
+                    method: Default::default(),
+                    params: cursor
+                        .map(|cursor| PaginatedRequestParams::default().with_cursor(Some(cursor))),
+                    extensions: Default::default(),
+                }),
+                RESPONSE_TIMEOUT_DEFAULT,
+            )?;
+            let rmcp::model::ServerResult::ListToolsResult(result) = result else {
+                return Err(ClientError::Protocol(
+                    "tools/list answered with an unexpected result type".to_string(),
+                ));
+            };
+            tools.extend(result.tools);
+            match result.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => return Ok(tools),
+            }
+        }
+    }
+
+    /// Call one tool and return the raw result plus its received
+    /// size in bytes. The policy boundary projects from this;
+    /// [`Self::call_tool`] stays for consumers that want the
+    /// parsed-text convention.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError`] when the peer cannot be reached,
+    /// answers out of protocol, or the transport fails. A tool
+    /// level error is reported inside the returned result, as
+    /// the protocol carries it.
+    pub fn call_tool_raw(
+        &mut self,
+        name: &str,
+        arguments: serde_json::Map<String, serde_json::Value>,
+        timeout: Duration,
+    ) -> Result<(rmcp::model::CallToolResult, usize), ClientError> {
+        let params = CallToolRequestParams::new(name.to_string()).with_arguments(arguments);
+        let result = self.send(
+            ClientRequest::CallToolRequest(CallToolRequest::new(params)),
+            timeout,
+        )?;
+        let rmcp::model::ServerResult::CallToolResult(result) = result else {
+            return Err(ClientError::Protocol(format!(
+                "tool '{name}' answered with an unexpected result type"
+            )));
+        };
+        let received = serde_json::to_vec(&result).map_or(0, |bytes| bytes.len());
+        Ok((result, received))
     }
 
     /// Call one tool and return its first text content parsed as

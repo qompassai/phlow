@@ -17,7 +17,11 @@
 //!   over stdio and calls its tools, likewise modern-only, on
 //!   rmcp's client. With a responder installed it also answers
 //!   `elicitation/create` under phlowgard governance
-//!   ([`elicit`]).
+//!   ([`elicit`]). The tool host ([`client_host`]) registers
+//!   the operator-configured servers from phlow-config and
+//!   exposes their tools only through admission
+//!   ([`client_admission`]), read policy ([`client_policy`]),
+//!   and bounded projection ([`client_projection`]).
 //!
 //! The shared rigour: one frame-size bound enforced at both
 //! edges, errors that name what failed and nothing more, and a
@@ -29,6 +33,10 @@
 
 pub mod app;
 pub mod client;
+pub mod client_admission;
+pub mod client_host;
+pub mod client_policy;
+pub mod client_projection;
 pub mod elicit;
 pub mod error;
 pub mod guard;
@@ -47,6 +55,10 @@ pub mod trajectory;
 pub use client::{
     ClientError, FRAME_BYTES_MAX, McpClient, McpServerConfig, load_profile, parse_profile,
 };
+pub use client_admission::{AdmittedTool, AdmissionError, admit, check_schema, wire_arguments};
+pub use client_host::{HostError, McpToolHost};
+pub use client_policy::{ReadAdmission, ReadScope, classify_read};
+pub use client_projection::{ProjectedResult, ProjectionError};
 pub use elicit::{
     DeclineResponder, ElicitationAnswer, ElicitationPresenter, ElicitationPrompt,
     ElicitationResponder, FormElicitation, GovernedResponder, PresenterOutcome, UrlElicitation,

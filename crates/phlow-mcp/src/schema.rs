@@ -31,6 +31,8 @@ pub enum SchemaError {
     },
     /// A value was not in the schema's `enum` list.
     NotInEnum,
+    /// A number violates an inclusive minimum or maximum (D-1437).
+    OutOfRange,
     /// Required keys missing or unknown keys present (strict even when the
     /// schema omits `additionalProperties: false`).
     MissingOrUnknown {
@@ -56,6 +58,7 @@ impl fmt::Display for SchemaError {
             }
             SchemaError::ExpectedType { kind } => write!(f, "Expected {kind} arguments"),
             SchemaError::NotInEnum => write!(f, "Argument is not one of the allowed values"),
+            SchemaError::OutOfRange => write!(f, "Argument violates minimum/maximum bounds"),
             SchemaError::MissingOrUnknown { missing, unknown } => {
                 write!(
                     f,
@@ -131,6 +134,37 @@ pub fn validate_arguments(args: &Value, spec: &Value) -> Result<(), SchemaError>
     Ok(())
 }
 
+/// Compare two JSON numbers preserving all 64 integer bits (D-1437).
+/// Mixed comparisons correct float rounding when the rounded integer
+/// and float compare equal (including u64::MAX vs 2^64). `None` when
+/// either side is not a finite number.
+pub(crate) fn numeric_cmp(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
+    fn integer(value: &Value) -> Option<i128> {
+        value
+            .as_i64()
+            .map(i128::from)
+            .or_else(|| value.as_u64().map(i128::from))
+    }
+    let left_int = integer(left);
+    let right_int = integer(right);
+    if let (Some(left), Some(right)) = (left_int, right_int) {
+        return Some(left.cmp(&right));
+    }
+    let left_float = left.as_f64().filter(|value| value.is_finite())?;
+    let right_float = right.as_f64().filter(|value| value.is_finite())?;
+    let order = left_float.partial_cmp(&right_float)?;
+    if order == std::cmp::Ordering::Equal {
+        // Equal to a rounded i64/u64 implies magnitude <= 2^64, within i128.
+        if let Some(left) = left_int {
+            return Some(left.cmp(&(right_float as i128)));
+        }
+        if let Some(right) = right_int {
+            return Some((left_float as i128).cmp(&right));
+        }
+    }
+    Some(order)
+}
+
 /// Check one value against its own schema node; children are queued by the caller.
 fn validate_node(value: &Value, schema: &Map<String, Value>) -> Result<(), SchemaError> {
     if let Some(kind) = schema.get("type").and_then(|kind| kind.as_str()) {
@@ -142,7 +176,9 @@ fn validate_node(value: &Value, schema: &Map<String, Value>) -> Result<(), Schem
             // serde_json::Value keeps booleans distinct from numbers, so no
             // extra bool-exclusion is needed (Python needs it explicitly).
             "integer" => value.is_i64() || value.is_u64(),
-            "number" => value.is_number(),
+            // D-1437: a parsed non-finite float (e.g. `1e309` under
+            // arbitrary_precision) is not a number for validation.
+            "number" => value.as_f64().is_some_and(f64::is_finite),
             "null" => value.is_null(),
             // Unknown type names are ignored, like the Python original.
             _ => true,
@@ -151,6 +187,19 @@ fn validate_node(value: &Value, schema: &Map<String, Value>) -> Result<(), Schem
             return Err(SchemaError::ExpectedType {
                 kind: kind.to_owned(),
             });
+        }
+    }
+    // D-1437: inclusive numeric bounds, compared without float
+    // rounding across the bound (see `numeric_cmp`).
+    for (key, refused) in [
+        ("minimum", std::cmp::Ordering::Less),
+        ("maximum", std::cmp::Ordering::Greater),
+    ] {
+        if let Some(bound) = schema.get(key) {
+            let order = numeric_cmp(value, bound).ok_or(SchemaError::MalformedSchema)?;
+            if order == refused {
+                return Err(SchemaError::OutOfRange);
+            }
         }
     }
     if let Some(allowed) = schema.get("enum").and_then(|allowed| allowed.as_array())
