@@ -1918,6 +1918,7 @@ dependencies = [
  "phlow-agent",
  "phlow-config",
  "phlow-editor",
+ "phlow-lanestatus",
  "phlow-mcp",
  "phlow-runtime",
  "phlow-timeskip",
@@ -2035,6 +2036,14 @@ version = "0.1.0"
 name = "phlow-json"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "phlow-lanestatus"
+version = "0.1.0"
+dependencies = [
+ "serde",
  "serde_json",
 ]
 

@@ -12,7 +12,7 @@
 //!
 //! Command surface (exact strings preserved from the Python TUI):
 //!
-//! - `/status`, `/context`, `/check [name]`, `/tools`, `/models`, `/model <name>`,
+//! - `/status`, `/context`, `/lanes`, `/check [name]`, `/tools`, `/models`, `/model <name>`,
 //!   `/build <request>`, `/help`, `/clear`
 //! - `/model` accepts any non-empty name, as Python does (it assigns
 //!   `cfg.ollama.model` and resets role overrides; there is no allowlist).
@@ -21,6 +21,9 @@
 //! - `/context` is a Rust-surface addition with no Python counterpart:
 //!   it displays the context arithmetic (compaction trigger, headroom,
 //!   and token budget) computed from the operator configuration.
+//! - `/lanes` is a Rust-surface addition with no Python counterpart:
+//!   it displays the lane status board (every lane in the status
+//!   store with its liveness classification) from `phlow-lanestatus`.
 //! - Anything else, and any unknown `/command` (including `/quit`, which
 //!   the loop handles), is an error.
 
@@ -89,6 +92,7 @@ pub const UNAVAILABLE_MESSAGE: &str = "Legacy executable plugins, automatic prom
 pub const COMMANDS: &[&str] = &[
     "/status",
     "/context",
+    "/lanes",
     "/check [name]",
     "/tools",
     "/models",
@@ -113,6 +117,7 @@ pub fn execute<F: RuntimeFacade>(app: &mut FlowApp<F>, text: &str) -> Value {
     match command {
         "/status" => app.facade.status(),
         "/context" => app.facade.context(),
+        "/lanes" => app.facade.lanes(),
         "/check" => app.facade.check(non_empty(arg)),
         "/tools" => json!({"status": "ok", "tools": app.facade.schemas()}),
         "/models" => json!({"status": "ok", "models": app.models}),
@@ -196,6 +201,17 @@ mod tests {
             json!({"status": "ok", "context": {"trigger_bytes": 196608}})
         );
         assert_eq!(app.facade().context_calls, 1);
+    }
+
+    #[test]
+    fn lanes_returns_facade_result() {
+        let mut app = app();
+        app.facade().lanes_result = json!({"status": "ok", "lanes": [], "counts": {"working": 0}});
+        assert_eq!(
+            app.execute("/lanes"),
+            json!({"status": "ok", "lanes": [], "counts": {"working": 0}})
+        );
+        assert_eq!(app.facade().lanes_calls, 1);
     }
 
     #[test]

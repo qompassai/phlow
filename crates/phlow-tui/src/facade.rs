@@ -22,6 +22,9 @@ pub trait RuntimeFacade {
     /// runtime was built from. See `phlow_agent::solpi`'s context
     /// arithmetic for the numbers' provenance.
     fn context(&mut self) -> Value;
+    /// The lane status board: every lane in the status store with
+    /// its liveness classification. See `phlow-lanestatus`.
+    fn lanes(&mut self) -> Value;
     /// Run one named check, or all checks when `name` is `None`.
     fn check(&mut self, name: Option<&str>) -> Value;
     /// The model-facing tool schemas (the `coder` role surface).
@@ -43,6 +46,10 @@ pub struct FakeRuntime {
     pub status_result: Value,
     /// Result returned by [`FakeRuntime::context`].
     pub context_result: Value,
+    /// Result returned by [`FakeRuntime::lanes`].
+    pub lanes_result: Value,
+    /// Number of [`FakeRuntime::lanes`] calls.
+    pub lanes_calls: usize,
     /// Number of [`FakeRuntime::context`] calls.
     pub context_calls: usize,
     /// Result returned by [`FakeRuntime::check`].
@@ -80,6 +87,11 @@ impl RuntimeFacade for FakeRuntime {
     fn context(&mut self) -> Value {
         self.context_calls += 1;
         self.context_result.clone()
+    }
+
+    fn lanes(&mut self) -> Value {
+        self.lanes_calls += 1;
+        self.lanes_result.clone()
     }
 
     fn check(&mut self, name: Option<&str>) -> Value {

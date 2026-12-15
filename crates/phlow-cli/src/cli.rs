@@ -17,7 +17,7 @@
 
 use std::path::PathBuf;
 
-use clap::{ArgAction, Parser, Subcommand};
+use clap::{ArgAction, Args, Parser, Subcommand};
 
 /// Parse a workspace path, accepting the empty string: Python's argparse
 /// accepts `--workspace ""` and resolves it to the caller's cwd, so the
@@ -119,6 +119,13 @@ pub enum Commands {
         #[command(subcommand)]
         action: TimeskipCommands,
     },
+    /// Lane status: the lane liveness store — report, beat, board,
+    /// classify (observe mode), dir.
+    LaneStatus {
+        /// The lane-status operation to perform.
+        #[command(subcommand)]
+        action: LaneStatusCommands,
+    },
 }
 
 /// Operations of the `timeskip` subcommand. Each one maps to one
@@ -162,6 +169,96 @@ pub enum TimeskipCommands {
     },
     /// Garbage-collect closed transactions and unreferenced originals.
     Gc,
+}
+
+/// Operations of the `lane-status` subcommand. `report` and `beat`
+/// write to the status store and require `--trusted`; `board`,
+/// `classify`, and `dir` are read-only. The phase is a plain string
+/// here and is parsed by the runner against `phlow-lanestatus`'s six
+/// names, so this module stays free of the crate dependency.
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum LaneStatusCommands {
+    /// Print the resolved status store directory.
+    Dir,
+    /// Report a lane's status at a phase boundary (write).
+    Report {
+        /// Lane identifier (also the store file's name).
+        #[arg(long)]
+        lane: String,
+        /// The commission the lane serves; kept from the existing
+        /// record when omitted.
+        #[arg(long)]
+        commission: Option<String>,
+        /// Phase: queued|running|waiting|blocked|done|failed.
+        #[arg(long, default_value = "running")]
+        phase: String,
+        /// Current step, in the lane's own words.
+        #[arg(long)]
+        step: Option<String>,
+        /// Pid doing the work.
+        #[arg(long)]
+        pid: Option<u32>,
+        /// Outcome summary; required when --phase is done|failed.
+        #[arg(long)]
+        summary: Option<String>,
+        /// Progress counters and broker state.
+        #[command(flatten)]
+        progress: ProgressArgs,
+    },
+    /// Refresh a lane's heartbeat, step, and progress (write).
+    Beat {
+        /// Lane identifier.
+        #[arg(long)]
+        lane: String,
+        /// Current step, in the lane's own words.
+        #[arg(long)]
+        step: Option<String>,
+        /// Progress counters and broker state.
+        #[command(flatten)]
+        progress: ProgressArgs,
+    },
+    /// Show the classified board of every lane in the store.
+    Board,
+    /// Observe mode: classify every lane and append the verdicts to
+    /// the observation log. Takes no action on any lane.
+    Classify,
+}
+
+/// Progress counters shared by `lane-status report` and `beat`.
+/// Every flag is optional: a flag given overrides the stored value,
+/// a flag omitted keeps it.
+#[derive(Args, Debug, Clone, PartialEq, Eq)]
+pub struct ProgressArgs {
+    /// Bytes completed so far.
+    #[arg(long)]
+    pub bytes_done: Option<u64>,
+    /// Bytes expected in total.
+    #[arg(long)]
+    pub bytes_total: Option<u64>,
+    /// Items completed so far.
+    #[arg(long)]
+    pub items_done: Option<u64>,
+    /// Items expected in total.
+    #[arg(long)]
+    pub items_total: Option<u64>,
+    /// Heavy-broker job id.
+    #[arg(long)]
+    pub broker_job: Option<String>,
+    /// Broker state, in the broker's own words.
+    #[arg(long)]
+    pub broker_state: Option<String>,
+}
+
+impl ProgressArgs {
+    /// Whether any progress flag was given.
+    pub fn any(&self) -> bool {
+        self.bytes_done.is_some()
+            || self.bytes_total.is_some()
+            || self.items_done.is_some()
+            || self.items_total.is_some()
+            || self.broker_job.is_some()
+            || self.broker_state.is_some()
+    }
 }
 
 impl Commands {

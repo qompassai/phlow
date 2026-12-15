@@ -25,6 +25,7 @@
 
 pub mod a2a;
 mod cli;
+mod lanestatus;
 mod signal;
 mod timeskip;
 mod wiring;
@@ -165,6 +166,14 @@ fn dispatch(cli: &Cli) -> Result<i32, String> {
         return timeskip::run_timeskip(cli, &config, action);
     }
 
+    // Lane status is served from the status store alone: no model,
+    // editor, or runtime is built for it, so `phlow lane-status ...`
+    // works — and stays callable from lane driver scripts — with
+    // Ollama down.
+    if let Some(Commands::LaneStatus { action }) = &cli.command {
+        return lanestatus::run_lane_status(cli, &config, action);
+    }
+
     // Captured before `config` moves into the runtime; the TUI banner needs
     // both. `to_string_lossy` is display-only (the banner), never a path
     // used for filesystem access.
@@ -236,6 +245,9 @@ fn dispatch(cli: &Cli) -> Result<i32, String> {
         // stays exhaustive without a wildcard.
         Some(Commands::Timeskip { .. }) => {
             Err("timeskip reached runtime dispatch; intercept is broken".to_string())
+        }
+        Some(Commands::LaneStatus { .. }) => {
+            Err("lane-status reached runtime dispatch; intercept is broken".to_string())
         }
     }
 }

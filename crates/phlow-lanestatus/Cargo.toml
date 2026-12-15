@@ -1,0 +1,16 @@
+[package]
+name = "phlow-lanestatus"
+version = "0.1.0"
+description = "Lane status store, heartbeat classification (observe mode), and board for phlow lanes"
+license = "Apache-2.0"
+repository = "https://github.com/qompassai/phlow"
+edition = "2024"
+
+[dependencies]
+# serde/serde_json: the on-disk lane status record is a small, bounded
+# JSON document; the format is language-neutral so other estate surfaces
+# (lane drivers in bash, the broker wrapper, Pax's checks) can read and
+# write the same store without linking this crate. Already locked
+# workspace-wide (no new crates).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

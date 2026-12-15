@@ -16,6 +16,7 @@
 
 use phlow_agent::solpi::{ContextArithmetic, policy_from_config};
 use phlow_config::FlowConfig;
+use phlow_lanestatus::{ProcProbe, StatusStore, Thresholds, now_unix_ms, read_board};
 use phlow_mcp::{McpRuntime, RuntimeError as McpRuntimeError};
 use phlow_runtime::transport::{MsgpackTransport, ReqwestTransport};
 use phlow_runtime::{Runtime, RuntimeError};
@@ -104,6 +105,22 @@ pub fn context_report(config: &FlowConfig) -> Value {
     }
 }
 
+/// The `/lanes` report: the lane status board from the default
+/// store, classified with the production `/proc` probe. A store that
+/// cannot be resolved or read is an error report, never an empty
+/// board — a reader must be able to tell "no lanes" from "cannot
+/// see".
+pub fn lanes_report() -> Value {
+    let store = match StatusStore::at_default() {
+        Ok(store) => store,
+        Err(error) => return json!({"status": "error", "error": error}),
+    };
+    match read_board(&store, &ProcProbe, now_unix_ms(), Thresholds::default()) {
+        Ok(board) => board.to_json(),
+        Err(error) => json!({"status": "error", "error": error}),
+    }
+}
+
 impl McpRuntime for CliRuntime {
     // `run`/`status`/`check` never fail as Rust operations — the runtime
     // encodes failure in the report Value, exactly like Python — but the
@@ -129,6 +146,10 @@ impl McpRuntime for CliRuntime {
 impl RuntimeFacade for CliRuntime {
     fn status(&mut self) -> Value {
         self.0.status()
+    }
+
+    fn lanes(&mut self) -> Value {
+        lanes_report()
     }
 
     fn context(&mut self) -> Value {
