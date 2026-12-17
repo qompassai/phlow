@@ -2,16 +2,12 @@
   "capabilities": {
     "extensions": [
       {
-        "description": "This agent's declared interface is MCP over stdio. The params carry the invocation facts a client config generator needs to wire this server from the card alone, plus the activation facts for the binary's A2A face (a2a-serve, JSONRPC), whose served card lives at its own /.well-known/agent-card.json.",
+        "description": "This agent's interface is MCP over stdio, not A2A. The card is a capability manifest and discovery record, not an A2A endpoint declaration; no A2A endpoint exists for this agent. The params carry the invocation facts a client config generator needs to wire this server from the card alone.",
         "params": {
-          "a2a": {
-            "activation": "PHLOW_A2A_PORT or --a2a-port with the a2a-serve subcommand",
-            "approvalGate": "operator approval at the serving terminal; unapproved tasks wait in TASK_STATE_INPUT_REQUIRED",
-            "cardPath": "/.well-known/agent-card.json",
-            "protocolBinding": "JSONRPC",
-            "protocolVersion": "1.0",
-            "skills": 1,
-            "transport": "http-loopback"
+          "generatedFrom": {
+            "date": "2026-12-16",
+            "generator": "gunsmith 0.13.0",
+            "sourceCommit": "1679d5e"
           },
           "implementation": "rmcp",
           "interface": "mcp",
@@ -23,7 +19,17 @@
             "protocolEra": "2026-07-28",
             "transport": "stdio"
           },
-          "registryName": "ai.qompass/phlow"
+          "registryName": "ai.qompass/phlow",
+          "tools": [
+            "flow_attention_alignment",
+            "flow_attention_decide",
+            "flow_attention_focus",
+            "flow_attention_lease",
+            "flow_attention_publish",
+            "flow_check",
+            "flow_run",
+            "flow_status"
+          ]
         },
         "required": false,
         "uri": "https://qompass.ai/extensions/mcp-interface/v1"
@@ -40,7 +46,7 @@
   ],
   "description": "MCP server for the phlow agent runtime: bounded planner-coder-reviewer agent workflows under one shared safe runtime for CLI, TUI, and MCP, with operator-approved checks and a joint-attention coordination board for concurrent agents. The MCP face (stdio, the declared interface) is the primary surface. The same binary also serves an A2A face (phlow a2a-serve, activated by PHLOW_A2A_PORT or --a2a-port, off otherwise) where an inbound task runs the same bounded workflow only after operator approval at the serving terminal; unapproved tasks wait in the A2A input-required state (TASK_STATE_INPUT_REQUIRED). This card is a discovery record and capability manifest for catalogues, registries, and client-config generators.",
   "documentationUrl": "https://github.com/qompassai/phlow",
-  "name": "Phlow MCP Server",
+  "name": "Phlow",
   "provider": {
     "organization": "Qompass AI",
     "url": "https://qompass.ai"
@@ -51,9 +57,7 @@
       "id": "agent-workflows",
       "name": "Agent workflows",
       "tags": [
-        "mcp",
-        "agents",
-        "workflows"
+        "mcp"
       ]
     },
     {
@@ -61,19 +65,23 @@
       "id": "operator-checks",
       "name": "Operator checks",
       "tags": [
-        "mcp",
-        "checks",
-        "verification"
+        "mcp"
       ]
     },
     {
-      "description": "Publish, focus, align, and decide on the joint-attention coordination board shared by concurrent agents (flow_attention_publish, flow_attention_focus, flow_attention_alignment, flow_attention_decide).",
+      "description": "Publish, focus, align, and decide on the joint-attention coordination board shared by concurrent agents (flow_attention_alignment, flow_attention_decide, flow_attention_focus, flow_attention_publish).",
       "id": "joint-attention",
       "name": "Joint attention",
       "tags": [
-        "mcp",
-        "coordination",
-        "attention"
+        "mcp"
+      ]
+    },
+    {
+      "description": "flow_attention_lease: Mint a bloch attention lease for your own caller identity on a repo: reads bloch's current fencing generation via tracker_state and writes the lease into the board export file bloch's serve policy reads (explicit issuance act; expiry hours-bounded, default 4h, max 12h) (flow_attention_lease).",
+      "id": "phlow-surface",
+      "name": "phlow surface",
+      "tags": [
+        "mcp"
       ]
     }
   ],
