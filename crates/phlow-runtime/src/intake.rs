@@ -1662,6 +1662,12 @@ mod tests {
             );
             let admission = admit(approval, eval.clone()).expect("admission");
             assert_eq!(admission.mode_observation.declared, mode);
+            // The tag surfaces in the intake report's `mode` record,
+            // declared beside recommended, under the scorer's name.
+            let report = admission.to_value();
+            assert_eq!(report["mode"]["declared"], mode.as_str());
+            assert_eq!(report["mode"]["scorer"], MODE_SCORER);
+            assert!(report["mode"]["recommended"].is_string());
             match baseline {
                 None => baseline = Some(admission.effective_bounds),
                 Some(bounds) => assert_eq!(admission.effective_bounds, bounds),
