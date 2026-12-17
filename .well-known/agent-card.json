@@ -2,8 +2,17 @@
   "capabilities": {
     "extensions": [
       {
-        "description": "This agent's interface is MCP over stdio, not A2A. The card is a capability manifest and discovery record, not an A2A endpoint declaration; no A2A endpoint exists for this agent. The params carry the invocation facts a client config generator needs to wire this server from the card alone.",
+        "description": "This agent's declared interface is MCP over stdio. The params carry the invocation facts a client config generator needs to wire this server from the card alone, plus the activation facts for the binary's A2A face (a2a-serve, JSONRPC), whose served card lives at its own /.well-known/agent-card.json.",
         "params": {
+          "a2a": {
+            "activation": "PHLOW_A2A_PORT or --a2a-port with the a2a-serve subcommand",
+            "approvalGate": "operator approval at the serving terminal; unapproved tasks wait in TASK_STATE_INPUT_REQUIRED",
+            "cardPath": "/.well-known/agent-card.json",
+            "protocolBinding": "JSONRPC",
+            "protocolVersion": "1.0",
+            "skills": 1,
+            "transport": "http-loopback"
+          },
           "generatedFrom": {
             "date": "2026-12-16",
             "generator": "gunsmith 0.13.0",
