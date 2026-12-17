@@ -41,8 +41,9 @@ pub mod transport;
 
 pub use error::RuntimeError;
 pub use intake::{
-    Admission, Approval, HostLimits, IntakeError, MandateVerdict, Rejection, TaskBounds, TaskScope,
-    TaskSpec, evaluate_mandate, revalidate,
+    Admission, Approval, HostLimits, IntakeError, MandateVerdict, Mode, ModeObservation,
+    ModeScores, Rejection, TaskBounds, TaskScope, TaskSpec, evaluate_mandate, observe_mode,
+    revalidate,
 };
 pub use pregate::{PreGateRoute, PreGateVerdict, TaskSignals, UtilityScore};
 pub use prompt::{

@@ -16,7 +16,7 @@ use phlow_config::{FlowConfig, LoadOptions, load_config};
 use phlow_editor::{EditorTransport, SCHEMAS_LUA, TransportError};
 use phlow_llm::{LlmError, LlmTransport};
 use phlow_runtime::Runtime;
-use phlow_runtime::intake::{TaskBounds, TaskScope, TaskSpec};
+use phlow_runtime::intake::{Mode, TaskBounds, TaskScope, TaskSpec};
 use serde_json::{Map, Value, json};
 
 // ---------------------------------------------------------------------------
@@ -181,6 +181,7 @@ fn spec() -> TaskSpec {
             max_context_chars: 65_536,
         },
         required_checks: vec!["smoke".to_owned()],
+        mode: Mode::Errand,
     }
 }
 

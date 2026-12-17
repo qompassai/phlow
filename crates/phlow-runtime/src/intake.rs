@@ -118,6 +118,57 @@ impl TaskBounds {
     }
 }
 
+/// The orchestration shape a task declares at intake, named for what
+/// the runtime does (modes design of record, §3): one bounded run, a
+/// deep verify loop, a parallel board, a milestone campaign. A mode is
+/// a shape, never a permission: the Mandate judges a spec identically
+/// whatever mode it declares, and a mode can no more widen a run's
+/// rights than a pregate score can (D-717). In step 1 the mode is a
+/// tag plus an observe-mode recommendation record ([`observe_mode`]);
+/// it changes no dispatch behaviour at all (D-718).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// One bounded delegated run with a private report. The default.
+    #[default]
+    Errand,
+    /// Hypothesis, reproducer proof, fix, adversarial verify, looped
+    /// under a named round budget.
+    Delve,
+    /// A coordinator plus parallel workers on the attention board,
+    /// with a staffed verifier.
+    Board,
+    /// A binding scope decomposed into milestones with audit gates
+    /// and durable resumable state.
+    Campaign,
+}
+
+impl Mode {
+    /// Every mode, in recommendation tie-break order: the most
+    /// conservative shape wins a tie.
+    pub const ALL: [Mode; 4] = [Mode::Errand, Mode::Delve, Mode::Board, Mode::Campaign];
+
+    /// Parse the wire name; unknown names are rejected, never defaulted.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "errand" => Some(Mode::Errand),
+            "delve" => Some(Mode::Delve),
+            "board" => Some(Mode::Board),
+            "campaign" => Some(Mode::Campaign),
+            _ => None,
+        }
+    }
+
+    /// The wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::Errand => "errand",
+            Mode::Delve => "delve",
+            Mode::Board => "board",
+            Mode::Campaign => "campaign",
+        }
+    }
+}
+
 /// The declared reach of a task. `paths` and `tools` are set-valued:
 /// duplicates collapse and order carries no meaning. Paths are read as
 /// requests, never as authorization — the Mandate proves containment
@@ -147,6 +198,10 @@ pub struct TaskSpec {
     pub bounds: TaskBounds,
     /// Names of operator-configured checks this task requires.
     pub required_checks: Vec<String>,
+    /// The declared orchestration shape. Part of the fingerprinted
+    /// declaration: a post-approval mode change is a spec mutation
+    /// and halts a resume like any other.
+    pub mode: Mode,
 }
 
 impl TaskSpec {
@@ -181,6 +236,8 @@ impl TaskSpec {
             self.bounds.max_tool_calls,
             self.bounds.max_context_chars
         ));
+        text.push_str("\nmode:");
+        text.push_str(self.mode.as_str());
         sha256_hex(text.as_bytes())
     }
 }
@@ -965,6 +1022,10 @@ pub struct Admission {
     pub eval: EvalReport,
     /// The bounds dispatch must honor.
     pub effective_bounds: TaskBounds,
+    /// The observe-mode routing record: the declared mode beside the
+    /// recommended one. Advisory evidence for calibration; dispatch
+    /// never reads it in step 1.
+    pub mode_observation: ModeObservation,
 }
 
 impl Admission {
@@ -980,6 +1041,7 @@ impl Admission {
             "effective_bounds".to_owned(),
             bounds_to_value(&self.effective_bounds),
         );
+        map.insert("mode".to_owned(), self.mode_observation.to_value());
         Value::Object(map)
     }
 }
@@ -1010,11 +1072,165 @@ pub fn admit(approval: Approval, eval: EvalReport) -> Result<Admission, IntakeEr
             narrowed
         }
     };
+    let mode_observation = observe_mode(&approval.spec);
     Ok(Admission {
         approval,
         eval,
         effective_bounds,
+        mode_observation,
     })
+}
+
+/// The scorer of record for [`ModeObservation`] in step 1: a
+/// deterministic read of the spec's declared features. The intake
+/// path stays model-free, like the Mandate it sits beside; a
+/// served-model scorer (Clef, via `phlow-system1`) may later write
+/// the same record shape under its own scorer name, and calibration
+/// judges scorers by these records, not by their claims.
+pub const MODE_SCORER: &str = "intake-features-v1";
+
+/// Board shape: at least this many distinct declared paths reads as
+/// parallel work rather than one run's reach.
+pub const BOARD_MIN_PATHS: usize = 4;
+
+/// Board shape: at least this many distinct declared tools.
+pub const BOARD_MIN_TOOLS: usize = 6;
+
+/// Campaign shape: at least this many declared iterations reads as
+/// a long-horizon programme rather than a single run.
+pub const CAMPAIGN_MIN_ITERATIONS: u32 = 64;
+
+/// Campaign shape: at least this many declared tool calls.
+pub const CAMPAIGN_MIN_TOOL_CALLS: u32 = 256;
+
+/// Per-mode scores from one [`observe_mode`] pass. The points are a
+/// v1 heuristic read of declared features, kept whole in the record
+/// so calibration can judge the scorer, not just its winner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModeScores {
+    /// Score for [`Mode::Errand`].
+    pub errand: u32,
+    /// Score for [`Mode::Delve`].
+    pub delve: u32,
+    /// Score for [`Mode::Board`].
+    pub board: u32,
+    /// Score for [`Mode::Campaign`].
+    pub campaign: u32,
+}
+
+impl ModeScores {
+    /// The score recorded for `mode`.
+    pub fn get(&self, mode: Mode) -> u32 {
+        match mode {
+            Mode::Errand => self.errand,
+            Mode::Delve => self.delve,
+            Mode::Board => self.board,
+            Mode::Campaign => self.campaign,
+        }
+    }
+
+    /// Render these scores as a JSON object for intake reports.
+    pub fn to_value(&self) -> Value {
+        let mut map = Map::new();
+        for mode in Mode::ALL {
+            map.insert(
+                mode.as_str().to_owned(),
+                Value::Number(self.get(mode).into()),
+            );
+        }
+        Value::Object(map)
+    }
+}
+
+/// One observe-mode routing record: the mode a task declared beside
+/// the mode the scorer would have recommended for it. Advisory only,
+/// in the pregate's discipline: the record is written into the
+/// admission report and read by nothing on the dispatch path, so a
+/// wrong recommendation costs exactly the paper it is printed on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModeObservation {
+    /// The mode the task declared at intake.
+    pub declared: Mode,
+    /// The mode the scorer recommended from the declared features.
+    pub recommended: Mode,
+    /// The full per-mode scores behind the recommendation.
+    pub scores: ModeScores,
+    /// The scorer that produced this record ([`MODE_SCORER`] in
+    /// step 1).
+    pub scorer: &'static str,
+}
+
+impl ModeObservation {
+    /// Render this record as a JSON object for intake reports.
+    pub fn to_value(&self) -> Value {
+        let mut map = Map::new();
+        map.insert(
+            "declared".to_owned(),
+            Value::String(self.declared.as_str().to_owned()),
+        );
+        map.insert(
+            "recommended".to_owned(),
+            Value::String(self.recommended.as_str().to_owned()),
+        );
+        map.insert("scores".to_owned(), self.scores.to_value());
+        map.insert("scorer".to_owned(), Value::String(self.scorer.to_owned()));
+        Value::Object(map)
+    }
+}
+
+/// Score a spec's declared features and recommend a mode, in observe
+/// mode: the result is a record, never a route. Pure and total —
+/// same spec, same record, no filesystem, no model — so the
+/// pairing of recommended against declared can accumulate as
+/// calibration evidence from the first admitted task.
+pub fn observe_mode(spec: &TaskSpec) -> ModeObservation {
+    let paths = sorted_paths(&spec.scope.paths).len();
+    let tools = sorted_strings(&spec.scope.tools).len();
+    let mut scores = ModeScores {
+        errand: 1,
+        delve: 0,
+        board: 0,
+        campaign: 0,
+    };
+    if spec.scope.write && !spec.required_checks.is_empty() {
+        scores.delve += 2;
+    }
+    if spec.bounds.max_cycles >= 2 {
+        scores.delve += 1;
+    }
+    if spec.scope.write && paths <= 2 {
+        scores.delve += 1;
+    }
+    if paths >= BOARD_MIN_PATHS {
+        scores.board += 2;
+    }
+    if tools >= BOARD_MIN_TOOLS {
+        scores.board += 2;
+    }
+    if paths >= 2 && tools >= 3 {
+        scores.board += 1;
+    }
+    if spec.bounds.max_iterations >= CAMPAIGN_MIN_ITERATIONS {
+        scores.campaign += 2;
+    }
+    if spec.bounds.max_tool_calls >= CAMPAIGN_MIN_TOOL_CALLS {
+        scores.campaign += 2;
+    }
+    if paths >= 2 * BOARD_MIN_PATHS {
+        scores.campaign += 1;
+    }
+    let mut recommended = Mode::Errand;
+    for mode in Mode::ALL {
+        if scores.get(mode) > scores.get(recommended) {
+            recommended = mode;
+        }
+    }
+    ModeObservation {
+        declared: spec.mode,
+        recommended,
+        scores,
+        scorer: MODE_SCORER,
+    }
 }
 
 /// Why a resume halted. Either failure halts the resume; both are
@@ -1299,6 +1515,7 @@ mod tests {
             },
             bounds: bounds(),
             required_checks: vec!["smoke".to_owned()],
+            mode: Mode::Errand,
         }
     }
 
@@ -1346,6 +1563,110 @@ mod tests {
         let mut changed = spec();
         changed.bounds.max_tool_calls += 1;
         assert_ne!(spec().fingerprint(), changed.fingerprint());
+    }
+
+    // ------------------------------------------------------------------
+    // Modes (step 1): the tag, the fingerprint, the observe record.
+    // Half validation, half adversarial: the adversarial half is the
+    // observe-mode identity — a declared mode, and the recommendation
+    // written beside it, must change nothing the dispatch path sees.
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn mode_parse_round_trips_and_rejects_unknown() {
+        for mode in Mode::ALL {
+            assert_eq!(Mode::parse(mode.as_str()), Some(mode));
+        }
+        assert_eq!(Mode::parse("swarm"), None);
+        assert_eq!(Mode::parse(""), None);
+        assert_eq!(Mode::default(), Mode::Errand);
+    }
+
+    #[test]
+    fn mode_is_part_of_the_fingerprint() {
+        let mut changed = spec();
+        changed.mode = Mode::Board;
+        assert_ne!(spec().fingerprint(), changed.fingerprint());
+        // A post-approval mode change is a spec mutation: resume halts.
+        let failure = revalidate(&approved(), &changed, &limits())
+            .expect_err("a mode-mutated spec must not resume");
+        assert!(failure.spec_mutated);
+    }
+
+    #[test]
+    fn observe_mode_recommends_the_declared_shapes() {
+        // The fixture spec (narrow write, a named check, loop budget)
+        // is delve-shaped.
+        let fixture = observe_mode(&spec());
+        assert_eq!(fixture.declared, Mode::Errand);
+        assert_eq!(fixture.recommended, Mode::Delve);
+        assert_eq!(fixture.scorer, MODE_SCORER);
+
+        // A small read-only run recommends the default shape.
+        let mut plain = spec();
+        plain.scope.write = false;
+        plain.scope.tools = vec!["file_read".to_owned()];
+        plain.required_checks = Vec::new();
+        plain.bounds.max_cycles = 1;
+        assert_eq!(observe_mode(&plain).recommended, Mode::Errand);
+
+        // A wide declaration (many paths, many tools) is board-shaped.
+        let mut wide = spec();
+        wide.scope.write = false;
+        wide.required_checks = Vec::new();
+        wide.bounds.max_cycles = 1;
+        wide.scope.paths = ["a", "b", "c", "d"].iter().map(PathBuf::from).collect();
+        wide.scope.tools = ["t1", "t2", "t3", "t4", "t5", "t6"]
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        assert_eq!(observe_mode(&wide).recommended, Mode::Board);
+
+        // A long-horizon declaration is campaign-shaped.
+        let mut long = spec();
+        long.scope.write = false;
+        long.required_checks = Vec::new();
+        long.bounds.max_cycles = 1;
+        long.bounds.max_iterations = CAMPAIGN_MIN_ITERATIONS;
+        long.bounds.max_tool_calls = CAMPAIGN_MIN_TOOL_CALLS;
+        assert_eq!(observe_mode(&long).recommended, Mode::Campaign);
+
+        // Determinism: same spec, same record, every time.
+        assert_eq!(observe_mode(&spec()), observe_mode(&spec()));
+    }
+
+    #[test]
+    fn observe_mode_changes_no_admission() {
+        let eval = EvalReport {
+            clarity: EvalLevel::Clear,
+            fit: FitLevel::Fits,
+            risk_notes: Vec::new(),
+            narrowed_bounds: None,
+            recommendation: Recommendation::Proceed,
+        };
+        let mut baseline: Option<TaskBounds> = None;
+        for mode in Mode::ALL {
+            let mut declared = spec();
+            declared.mode = mode;
+            let approval = match evaluate_mandate(&declared, &limits()) {
+                MandateVerdict::Approved(approval) => approval,
+                MandateVerdict::Rejected { reasons } => {
+                    panic!("mode {mode:?} must not change the Mandate: {reasons:?}")
+                }
+            };
+            // The Eval sees no mode: its prompt names none of them.
+            let prompt = eval_prompt(&declared, &approval);
+            assert!(
+                !prompt.contains(mode.as_str()),
+                "eval prompt must stay mode-blind"
+            );
+            let admission = admit(approval, eval.clone()).expect("admission");
+            assert_eq!(admission.mode_observation.declared, mode);
+            match baseline {
+                None => baseline = Some(admission.effective_bounds),
+                Some(bounds) => assert_eq!(admission.effective_bounds, bounds),
+            }
+        }
     }
 
     #[test]
