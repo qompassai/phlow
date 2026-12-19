@@ -445,7 +445,7 @@ mod tests {
                     context_chars, wall_ms, model_ids_json, status,
                     verification_strength, origin_lane, content_label,
                     evidence, created_at)
-                VALUES ('run-old', 'flow_run', 'p', '[]', 'approved', 1, 0, 0,
+                VALUES ('run-old', 'phlow_run', 'p', '[]', 'approved', 1, 0, 0,
                     NULL, 7, '[\"m\"]', 'ok', 'tool_checked', 'phlow', 'nsfw',
                     'old', '2026-01-01T00:00:00');",
             )

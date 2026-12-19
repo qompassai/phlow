@@ -5,6 +5,22 @@ All notable changes to phlow are documented here. Format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Rename (Owner direction 2026-12-19): the MCP tool wire names are
+  now `phlow_*` — `phlow_run`, `phlow_status`, `phlow_check`,
+  `phlow_attention_alignment`, `phlow_attention_decide`,
+  `phlow_attention_focus`, `phlow_attention_publish`,
+  `phlow_attention_lease` — replacing the `flow_*` names carried over
+  from the Python predecessor. No tool requires its old name: the
+  names are plain string constants in phlow-mcp, bound by no trait,
+  public Rust API, or external wire contract, and every in-estate
+  consumer is updated in the same act. The old `flow_*` names are
+  NOT served as aliases; clients must use the `phlow_*` names.
+  phlow-mcp declares a minor bump for the rename (0.1.3 -> 0.2.0).
+  The legacy Python tree under `flow/` keeps its historical names,
+  frozen per the 2026-09-28 decision.
+
 ### Fixed
 
 - Fleet shape cure (2026-12-11): the agent card invocation now names the installed member `/opt/phlow/bin/phlow` (was `~/.local/bin/phlow`, in both the invocation block and `supportedInterfaces`). Card invocation only, per the cure programme scope; no code change.

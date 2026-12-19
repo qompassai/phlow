@@ -41,7 +41,7 @@
 //! [`McpServer::set_attention_board`](crate::McpServer)) — an
 //! attention tool call here is an ordinary `ToolCall`;
 //! `DataRead` and the `Message*` kinds belong to the runtime's
-//! own session log (a `flow_run`'s internal trajectory is the
+//! own session log (a `phlow_run`'s internal trajectory is the
 //! runtime's, nested inside this face's single `ToolCall` for
 //! the run); `ApprovalGranted` is an operator act recorded in
 //! the runtime's trajectory — an MCP client cannot mint one,

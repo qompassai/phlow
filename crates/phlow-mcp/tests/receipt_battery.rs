@@ -26,40 +26,40 @@ use serde_json::{Value, json};
 const ED_SEED: [u8; 32] = [11u8; 32];
 const PQ_SEED: [u8; 32] = [23u8; 32];
 
-/// The trajectory battery's policy: `flow_run` records and
+/// The trajectory battery's policy: `phlow_run` records and
 /// excludes `run-spent` (the cap shape — the identical second
 /// call blocks), every catalog tool has a contract.
 const POLICY: &str = r#"
 version = 1
 
 [[tools]]
-name = "flow_status"
+name = "phlow_status"
 
 [[tools]]
-name = "flow_check"
+name = "phlow_check"
 effects = ["check-spent"]
 requires = { effects_excludes = ["check-spent"] }
 
 [[tools]]
-name = "flow_run"
+name = "phlow_run"
 effects = ["run-spent"]
 requires = { effects_excludes = ["run-spent"] }
 
 [[tools]]
-name = "flow_attention_publish"
+name = "phlow_attention_publish"
 
 [[tools]]
-name = "flow_attention_focus"
+name = "phlow_attention_focus"
 
 [[tools]]
-name = "flow_attention_alignment"
+name = "phlow_attention_alignment"
 
 [[tools]]
-name = "flow_attention_decide"
+name = "phlow_attention_decide"
 requires = { effects_contains = ["run-spent"] }
 
 [[tools]]
-name = "flow_attention_lease"
+name = "phlow_attention_lease"
 "#;
 
 fn issuer() -> ReceiptIssuer {
@@ -98,7 +98,7 @@ fn negotiated_allow_and_block_both_carry_verifying_receipts() {
     let call = json!({"task": "do it"});
 
     let (first, first_receipt) =
-        server.call_tool_receipted("flow_run", &call, Some("alice"), None, None, true);
+        server.call_tool_receipted("phlow_run", &call, Some("alice"), None, None, true);
     assert!(executed(&first), "first call executes: {first:?}");
     let first_receipt = first_receipt.expect("a negotiated allow is receipted");
     assert!(verify_receipt(&first_receipt, issuer().verifying_keys()));
@@ -110,7 +110,7 @@ fn negotiated_allow_and_block_both_carry_verifying_receipts() {
     // is to the real decision, not a dispatch-layer invention.
     let policy = Policy::from_toml(POLICY).expect("policy loads");
     let action = ProposedAction::ToolCall {
-        tool: "flow_run".to_string(),
+        tool: "phlow_run".to_string(),
         args: call.clone(),
     };
     assert_eq!(
@@ -120,7 +120,7 @@ fn negotiated_allow_and_block_both_carry_verifying_receipts() {
     assert_eq!(first_receipt["policy_fingerprint"], policy.fingerprint());
 
     let (second, second_receipt) =
-        server.call_tool_receipted("flow_run", &call, Some("alice"), None, None, true);
+        server.call_tool_receipted("phlow_run", &call, Some("alice"), None, None, true);
     assert!(
         matches!(second, CallOutcome::Refusal { .. }),
         "the identical second call is blocked: {second:?}"
@@ -142,7 +142,7 @@ fn negotiated_hybrid_allow_carries_a_verifying_receipt() {
     let mut server = hybrid_server();
     let call = json!({"task": "do it"});
     let (outcome, receipt) =
-        server.call_tool_receipted("flow_run", &call, Some("alice"), None, None, true);
+        server.call_tool_receipted("phlow_run", &call, Some("alice"), None, None, true);
     assert!(executed(&outcome), "call executes: {outcome:?}");
     let receipt = receipt.expect("a negotiated hybrid allow is receipted");
     assert!(verify_receipt(&receipt, issuer().verifying_keys()));
@@ -157,9 +157,9 @@ fn unnegotiated_calls_are_identical_to_the_pre_extension_dispatch() {
     let call = json!({"task": "do it"});
     for step in 0..2 {
         let (outcome, receipt) =
-            receipted.call_tool_receipted("flow_run", &call, Some("alice"), None, None, false);
+            receipted.call_tool_receipted("phlow_run", &call, Some("alice"), None, None, false);
         assert!(receipt.is_none(), "step {step}: unnegotiated, no receipt");
-        let expected = plain.call_tool_with_passport("flow_run", &call, Some("alice"), None, None);
+        let expected = plain.call_tool_with_passport("phlow_run", &call, Some("alice"), None, None);
         assert_eq!(
             outcome, expected,
             "step {step}: the outcome is the pre-extension outcome, byte for byte"
@@ -172,7 +172,7 @@ fn negotiated_without_a_signer_issues_nothing() {
     let mut server = trajectory_server(false);
     let call = json!({"task": "do it"});
     let (outcome, receipt) =
-        server.call_tool_receipted("flow_run", &call, Some("alice"), None, None, true);
+        server.call_tool_receipted("phlow_run", &call, Some("alice"), None, None, true);
     assert!(executed(&outcome));
     assert!(receipt.is_none(), "no signer configured: nothing to issue");
 }
@@ -185,7 +185,7 @@ fn no_gate_no_decision_no_receipt() {
     let mut server = McpServer::new(FakeRuntime::ok());
     server.set_receipt_issuer(issuer());
     let (outcome, receipt) =
-        server.call_tool_receipted("flow_status", &json!({}), Some("alice"), None, None, true);
+        server.call_tool_receipted("phlow_status", &json!({}), Some("alice"), None, None, true);
     assert!(executed(&outcome), "ungated call executes: {outcome:?}");
     assert!(receipt.is_none());
 }
@@ -196,7 +196,7 @@ fn earlier_layer_refusals_carry_no_receipt() {
     // made, so no receipt — even fully negotiated + configured.
     let mut server = trajectory_server(true);
     let (outcome, receipt) = server.call_tool_receipted(
-        "flow_run",
+        "phlow_run",
         &json!({"bogus": 1}),
         Some("alice"),
         None,
@@ -214,8 +214,8 @@ fn the_inputs_hash_binds_the_caller() {
     // action digest (policy + action) is the same.
     let mut server = trajectory_server(true);
     let call = json!({"task": "do it"});
-    let (_, alice) = server.call_tool_receipted("flow_run", &call, Some("alice"), None, None, true);
-    let (_, bob) = server.call_tool_receipted("flow_run", &call, Some("bob"), None, None, true);
+    let (_, alice) = server.call_tool_receipted("phlow_run", &call, Some("alice"), None, None, true);
+    let (_, bob) = server.call_tool_receipted("phlow_run", &call, Some("bob"), None, None, true);
     let alice = alice.expect("alice's allow is receipted");
     let bob = bob.expect("bob's allow is receipted");
     assert_eq!(alice["action_digest"], bob["action_digest"]);
@@ -227,7 +227,7 @@ fn a_forwarded_receipt_still_verifies_and_a_tampered_one_fails() {
     let mut server = trajectory_server(true);
     let call = json!({"task": "do it"});
     let (_, receipt) =
-        server.call_tool_receipted("flow_run", &call, Some("alice"), None, None, true);
+        server.call_tool_receipted("phlow_run", &call, Some("alice"), None, None, true);
     let receipt = receipt.expect("receipt issued");
     // Verification needs only the receipt + the public keys —
     // nothing from the session.

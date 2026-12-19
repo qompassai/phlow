@@ -142,7 +142,7 @@ fn model_tool_surface_has_no_self_mutation_tools() {
     assert!(!planner.contains(&"file_write".to_owned()));
     assert!(!reviewer.contains(&"file_write".to_owned()));
     assert!(coder.contains(&"file_write".to_owned()));
-    assert!(coder.contains(&"flow_check".to_owned()));
+    assert!(coder.contains(&"phlow_check".to_owned()));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

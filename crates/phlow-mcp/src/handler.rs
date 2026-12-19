@@ -27,7 +27,7 @@
 //! The Tasks extension (SEP-2663, [`crate::tasks`]) is
 //! advertised in the server capabilities. A client that declares
 //! it in its own capabilities gets the one task-capable tool
-//! (`flow_run`) as a durable task: the call returns a
+//! (`phlow_run`) as a durable task: the call returns a
 //! `CreateTaskResult` and the run executes on a worker thread
 //! through the same domain dispatch; `tasks/get` polls it,
 //! `tasks/update` carries the operator's approval decision when
@@ -834,7 +834,7 @@ pub fn serve_stdio<R: McpRuntime + Send + 'static>(server: McpServer<R>) -> std:
 }
 
 /// [`serve_stdio`], with the Tasks extension's operator-approval
-/// hold armed: task-mode `flow_run` calls are created
+/// hold armed: task-mode `phlow_run` calls are created
 /// `input_required` and only execute when the operator approves
 /// them through `tasks/update` (see [`crate::tasks`]). Arming
 /// the hold is an operator-side act; the CLI wires it from the

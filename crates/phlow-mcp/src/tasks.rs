@@ -4,7 +4,7 @@
 //!
 //! The shape, in plain words: a client that declares the
 //! extension in its capabilities may call the one task-capable
-//! tool ([`TASK_CAPABLE_TOOL`], `flow_run`) and get back a
+//! tool ([`TASK_CAPABLE_TOOL`], `phlow_run`) and get back a
 //! `CreateTaskResult` — a task handle — instead of blocking on
 //! the run. The run itself is the ordinary domain dispatch
 //! ([`McpServer::call_tool_with_passport`], gates and all),
@@ -19,7 +19,7 @@
 //! task does not start until the operator approves it. When the
 //! hold is armed (operator-side act — see
 //! [`crate::handler::serve_stdio_with_task_approval`]), a
-//! task-mode `flow_run` is created in `input_required` with a
+//! task-mode `phlow_run` is created in `input_required` with a
 //! single elicitation input request ([`APPROVAL_INPUT_KEY`])
 //! asking for an approve/deny decision, and the held call is
 //! only dispatched when the decision arrives. One deliberate
@@ -75,7 +75,7 @@ use crate::progress::{ClientProgressSettings, EventDraft, ProgressDelta, Progres
 /// run, the only catalog tool whose runtime is genuinely long or
 /// approval-gated (the audit's per-tool rule: short tools keep
 /// answering synchronously, which the extension permits).
-pub const TASK_CAPABLE_TOOL: &str = "flow_run";
+pub const TASK_CAPABLE_TOOL: &str = "phlow_run";
 
 /// Most task records one store holds. A full store refuses new
 /// tasks; it never evicts a record a client may still poll.
@@ -92,7 +92,7 @@ pub const TASK_POLL_INTERVAL_MS: u64 = 250;
 /// Longest a task may remain in `working` before the store
 /// presumes its run wedged and fails it (see
 /// [`WORKING_DEADLINE_MESSAGE`]). Twelve times the terminal
-/// TTL and far beyond any bounded `flow_run` or broker lease —
+/// TTL and far beyond any bounded `phlow_run` or broker lease —
 /// the point is boundedness, not tightness: no task may occupy
 /// the store, or a polling client, forever.
 pub const TASK_WORKING_DEADLINE_MS: u64 = 14_400_000;

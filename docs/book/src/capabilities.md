@@ -41,7 +41,7 @@
     - The doc prints the string verbatim and its two counts
     - Example (excerpt — the string as entered, first and last lines shown):
     ```json
-    "instructions": "Run work through phlow only as bounded, named operations: flow_run for a task, flow_check only for operator-configured named checks, flow_status first when state is unknown — never ask phlow to run arbitrary commands.\n…\nRead every isError result and every refusal by name and stop: a refusal is the gate working, not an error to route around."
+    "instructions": "Run work through phlow only as bounded, named operations: phlow_run for a task, phlow_check only for operator-configured named checks, phlow_status first when state is unknown — never ask phlow to run arbitrary commands.\n…\nRead every isError result and every refusal by name and stop: a refusal is the gate working, not an error to route around."
     ```
   - **2. Capability declarations**
     - Field by field, alphabetical (completions, experimental, extensions, logging, prompts, resources, tools)
@@ -67,7 +67,7 @@
     - The meaning of each hint, with its spec citation
     - Example (one tool's row, and the profile it comes from):
     ```markdown
-    | flow_status | T | F | T | F | Pure read: local health, configured models/checks, editor capabilities. |
+    | phlow_status | T | F | T | F | Pure read: local health, configured models/checks, editor capabilities. |
     ```
     ```json
     "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
@@ -115,22 +115,22 @@
     - `"Trusted workspace named checks only. Missing checks never verify."` (65 chars, one line)
   - In source, `get_info` (`crates/phlow-mcp/src/handler.rs`) calls `.with_instructions(INSTRUCTIONS)`, and `INSTRUCTIONS` is the same string (`crates/phlow-mcp/src/protocol.rs`).
   - The gap is therefore not absence — it is coverage:
-    - The string states the `flow_check` rule only.
-    - It says nothing about `flow_run` (the destructive write), the attention board's identity and sequence rules, the skip rule, or failure behaviour.
+    - The string states the `phlow_check` rule only.
+    - It says nothing about `phlow_run` (the destructive write), the attention board's identity and sequence rules, the skip rule, or failure behaviour.
 - **Recommended replacement string (DRAFT ONLY — not entered anywhere):**
   - **Counts:** 1,382 chars total; first line 217 chars.
   - **Cite:** [MCP schema — `instructions` on the discover/initialize result](https://modelcontextprotocol.io/specification/2026-07-28/schema)
   - **What you enter:**
 
 ```json
-"instructions": "Run work through phlow only as bounded, named operations: flow_run for a task, flow_check only for operator-configured named checks, flow_status first when state is unknown — never ask phlow to run arbitrary commands.\nphlow is the agent runtime's MCP face: flow_run starts a bounded local planner/coder/reviewer run that can write inside the workspace, so call it only when the user has asked for that work to be done, and treat its report — not its start — as the result.\nflow_check runs operator-configured named checks only, never arbitrary argv; a check that is not configured does not verify anything, and a missing check is never a pass.\nUse the flow_attention_* tools to coordinate with concurrent agents: publish your focus with flow_attention_publish before alignment or decide calls, keep seq advancing (a non-advancing seq is refused as a replay), and read a partner with flow_attention_focus using the exact agent_id they published under.\nIf the task needs no agent run, no named check, and no coordination, do not call phlow at all.\nAttention calls fail closed when the request carries no client identity; if an attention call refuses for identity, publishing, or a stale snapshot, stop and report the refusal by name instead of retrying blindly.\nRead every isError result and every refusal by name and stop: a refusal is the gate working, not an error to route around."
+"instructions": "Run work through phlow only as bounded, named operations: phlow_run for a task, phlow_check only for operator-configured named checks, phlow_status first when state is unknown — never ask phlow to run arbitrary commands.\nphlow is the agent runtime's MCP face: phlow_run starts a bounded local planner/coder/reviewer run that can write inside the workspace, so call it only when the user has asked for that work to be done, and treat its report — not its start — as the result.\nphlow_check runs operator-configured named checks only, never arbitrary argv; a check that is not configured does not verify anything, and a missing check is never a pass.\nUse the phlow_attention_* tools to coordinate with concurrent agents: publish your focus with phlow_attention_publish before alignment or decide calls, keep seq advancing (a non-advancing seq is refused as a replay), and read a partner with phlow_attention_focus using the exact agent_id they published under.\nIf the task needs no agent run, no named check, and no coordination, do not call phlow at all.\nAttention calls fail closed when the request carries no client identity; if an attention call refuses for identity, publishing, or a stale snapshot, stop and report the refusal by name instead of retrying blindly.\nRead every isError result and every refusal by name and stop: a refusal is the gate working, not an error to route around."
 ```
 
 - **Drafting notes** — every rule in the draft traces to the live surface:
   - Named-checks-only is the current string's own rule, kept and moved off the first line only in expanded form; the first line generalises it to all three call classes.
-  - `flow_run` writes: the tool's own annotation profile (§3) and the source comment in `protocol.rs` ("the run's coder phase writes inside the workspace").
+  - `phlow_run` writes: the tool's own annotation profile (§3) and the source comment in `protocol.rs` ("the run's coder phase writes inside the workspace").
   - Attention identity: `caller_name` in `handler.rs` reads the request `_meta` clientInfo; no clientInfo → no identity → attention calls fail closed in the domain dispatch (`crates/phlow-mcp/src/server.rs`).
-  - Sequence rule: `protocol.rs` on `flow_attention_publish` — the board refuses a non-advancing `seq` (replay protection).
+  - Sequence rule: `protocol.rs` on `phlow_attention_publish` — the board refuses a non-advancing `seq` (replay protection).
 
 ## 2. Capability declarations
 
@@ -261,8 +261,8 @@
   - In source (`crates/phlow-mcp/src/protocol.rs`): annotations are "declared from birth — the GAP-6 delta taken at the rmcp migration; the hand-rolled catalog carried no annotations", and the test `every_tool_carries_full_annotations` asserts all four hints are `Some` on every tool.
   - Three profiles exist:
     - `read_annotations()` = readOnly T / destructive F / idempotent T / openWorld F (status + board reads)
-    - `flow_run` = F / T / F / F
-    - `flow_check` = F / F / T / F, and `flow_attention_publish` = F / F / F / F
+    - `phlow_run` = F / T / F / F
+    - `phlow_check` = F / F / T / F, and `phlow_attention_publish` = F / F / F / F
 - **Defaults:** "spec default" never applies, because nothing is unset.
 - **Cite:** [MCP — Tools (annotations)](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
 - **What you enter — the read profile:**
@@ -271,19 +271,19 @@
 "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
 ```
 
-- **What you enter — the `flow_run` profile:**
+- **What you enter — the `phlow_run` profile:**
 
 ```json
 "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false }
 ```
 
-- **What you enter — the `flow_check` profile:**
+- **What you enter — the `phlow_check` profile:**
 
 ```json
 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
 ```
 
-- **What you enter — the `flow_attention_publish` profile:**
+- **What you enter — the `phlow_attention_publish` profile:**
 
 ```json
 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false }
@@ -315,13 +315,13 @@
 
 | Tool | readOnly | destructive | idempotent | openWorld | Justification (from the tool definitions and dispatch) |
 |---|---|---|---|---|---|
-| flow_run | F | T | F | F | Bounded planner/coder/reviewer run; the coder phase writes inside the workspace, so destructive updates are possible; a repeat call does more work. Local workspace only. |
-| flow_status | T | F | T | F | Pure read: local health, configured models/checks, editor capabilities; the live call confirms it does not contact the model backend. |
-| flow_check | F | F | T | F | Executes operator-configured named checks (not a pure read — it runs programs), but its contract is verification: additive-only, safe to re-run, local only; never arbitrary argv. |
-| flow_attention_alignment | T | F | T | F | Board read: alignment between the caller's published focus and a partner's, same saliency snapshot only; changes nothing. |
-| flow_attention_decide | T | F | T | F | Board read in effect: computes parallel / serialize / reject against a partner's focus (a stale frame rejects); the decision is returned, not applied — no board state changes. |
-| flow_attention_focus | T | F | T | F | Board read: a partner agent's currently advertised focus. Live-called during the probe: returns `{status, focus}` and changes nothing. |
-| flow_attention_publish | F | F | F | F | Mutates the board, additively (publishes a focus). Not idempotent: the board refuses a non-advancing `seq` (replay protection), so a repeat is a refusal, not a no-op. |
+| phlow_run | F | T | F | F | Bounded planner/coder/reviewer run; the coder phase writes inside the workspace, so destructive updates are possible; a repeat call does more work. Local workspace only. |
+| phlow_status | T | F | T | F | Pure read: local health, configured models/checks, editor capabilities; the live call confirms it does not contact the model backend. |
+| phlow_check | F | F | T | F | Executes operator-configured named checks (not a pure read — it runs programs), but its contract is verification: additive-only, safe to re-run, local only; never arbitrary argv. |
+| phlow_attention_alignment | T | F | T | F | Board read: alignment between the caller's published focus and a partner's, same saliency snapshot only; changes nothing. |
+| phlow_attention_decide | T | F | T | F | Board read in effect: computes parallel / serialize / reject against a partner's focus (a stale frame rejects); the decision is returned, not applied — no board state changes. |
+| phlow_attention_focus | T | F | T | F | Board read: a partner agent's currently advertised focus. Live-called during the probe: returns `{status, focus}` and changes nothing. |
+| phlow_attention_publish | F | F | F | F | Mutates the board, additively (publishes a focus). Not idempotent: the board refuses a non-advancing `seq` (replay protection), so a repeat is a refusal, not a no-op. |
 
 - **openWorld F is correct for all 7:** phlow interacts only with its local workspace, its operator-configured checks and models, and its own coordination board — never with an external or open set of entities.
 
@@ -333,8 +333,8 @@
   - Live probes of the installed server return `prompts: []`, `resources: []`, and `resourceTemplates: []`.
   - There is no argument surface a `completion/complete` handler could serve, so the `completions` capability stays undeclared (§2).
 - **The near-misses worth recording:**
-  - `flow_check`'s `name` argument is chosen from a server-held set (the operator-configured checks — visible in `flow_status`'s `checks` list, empty in the probe environment).
-  - The `flow_attention_*` tools' `agent_id` argument is chosen from the set of agents that have published to the board.
+  - `phlow_check`'s `name` argument is chosen from a server-held set (the operator-configured checks — visible in `phlow_status`'s `checks` list, empty in the probe environment).
+  - The `phlow_attention_*` tools' `agent_id` argument is chosen from the set of agents that have published to the board.
   - Both *look* like completions candidates — but completions do not apply to tool arguments, only to prompt arguments and resource-template variables.
   - If phlow ever grows prompts (e.g. a "coordinate" prompt taking an agent argument), that argument becomes the first real candidate, completing from the board.
   - Until then: nothing to build.
@@ -358,18 +358,18 @@
   - Every tool result the handler returns already carries `structuredContent`, on success and on tool-level failure alike.
   - None of the 7 tools declares an `outputSchema`.
 - **In source:** `call_tool` (`crates/phlow-mcp/src/handler.rs`) sets `structured_content = Some(result)` on every `CallOutcome::Result`, alongside the ASCII-escaped JSON text; dispatch refusals (unknown tool, schema-invalid arguments) stay protocol errors instead.
-- **Verified live:** `flow_status` and `flow_attention_focus` calls return `structuredContent` keys mirroring their text payloads; no tool in `tools/list` carries `outputSchema`.
+- **Verified live:** `phlow_status` and `phlow_attention_focus` calls return `structuredContent` keys mirroring their text payloads; no tool in `tools/list` carries `outputSchema`.
 - **Recommendation:** declare `outputSchema` for the stable shapes — the emission already exists; the declaration is what lets clients validate and consume the payload as data.
 - **Cite:** [MCP — Tools (`outputSchema` / `structuredContent`)](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
 
-- **Candidate 1 — flow_status** (the health surface every client reads first; shape observed live)
+- **Candidate 1 — phlow_status** (the health surface every client reads first; shape observed live)
   - **What you enter:**
 
 ```json
 "outputSchema": { "type": "object", "properties": { "status": { "type": "string" }, "workspace": { "type": "string" }, "trusted": { "type": "boolean" }, "busy": { "type": "boolean" }, "models": { "type": "object" }, "checks": { "type": "array" }, "warnings": { "type": "array" }, "last_report": {} }, "required": ["status"] }
 ```
 
-- **Candidate 2 — flow_attention_focus / flow_attention_alignment / flow_attention_decide** (small, fixed envelopes observed in source and, for focus, live)
+- **Candidate 2 — phlow_attention_focus / phlow_attention_alignment / phlow_attention_decide** (small, fixed envelopes observed in source and, for focus, live)
   - Focus returns `{status, focus}`; alignment returns `{status, alignment}`; decide returns `{status, decision}` (`crates/phlow-mcp/src/server.rs`, `execute_attention`).
   - **What you enter** (focus form; the other two substitute their own second key):
 
@@ -377,7 +377,7 @@
 "outputSchema": { "type": "object", "properties": { "status": { "type": "string" }, "focus": {} }, "required": ["status"] }
 ```
 
-- **Candidate 3 — flow_check** (the verdict is the receipt)
+- **Candidate 3 — phlow_check** (the verdict is the receipt)
   - Shape per the runtime's check result (`{"status": "ok", "checks": [...]}` in the domain contract tests, `crates/phlow-mcp/src/server.rs`); pin the per-check fields at implementation time.
   - **What you enter:**
 
@@ -385,9 +385,9 @@
 "outputSchema": { "type": "object", "properties": { "status": { "type": "string" }, "checks": { "type": "array" } }, "required": ["status"] }
 ```
 
-- **What stays undeclared for now: `flow_run` and `flow_attention_publish`.**
-  - `flow_run`'s report shape is the runtime's run report — richer and more variable than the envelopes above (it surfaces through `flow_status`'s `last_report`); pin it only after the report shape is frozen as a contract, not from one probe.
-  - `flow_attention_publish`'s receipt is small, but its callers are coordinating agents that already hold the focus they published; declaration value is low until a client needs to validate the receipt.
+- **What stays undeclared for now: `phlow_run` and `phlow_attention_publish`.**
+  - `phlow_run`'s report shape is the runtime's run report — richer and more variable than the envelopes above (it surfaces through `phlow_status`'s `last_report`); pin it only after the report shape is frozen as a contract, not from one probe.
+  - `phlow_attention_publish`'s receipt is small, but its callers are coordinating agents that already hold the focus they published; declaration value is low until a client needs to validate the receipt.
 - **What stays text: protocol refusals, deliberately.**
   - Unknown tools and schema-invalid arguments are JSON-RPC errors with preserved codes and messages (`handler.rs`, `refusal_error`) — there is no result payload to schema.
   - Tool-level failures already carry the structured `{status: "error", error: string}` shape as `structuredContent`; the `isError` flag carries the machine-readable part.
@@ -395,11 +395,11 @@
 ## 6. Gaps summary — the backlog this doc creates, ordered by value
 
 - **1. `instructions` is present but covers only one of the seven tools' rules.**
-  - The current 65-char string states the `flow_check` rule and nothing else: a client session learns nothing about `flow_run` being a destructive workspace write, the attention board's fail-closed identity rule, the advancing-`seq` rule, the skip rule, or refusal semantics.
+  - The current 65-char string states the `phlow_check` rule and nothing else: a client session learns nothing about `phlow_run` being a destructive workspace write, the attention board's fail-closed identity rule, the advancing-`seq` rule, the skip rule, or refusal semantics.
   - Fix: replace the string with the §1 draft in `INSTRUCTIONS` (`crates/phlow-mcp/src/protocol.rs`). One string, no surface change.
 - **2. `outputSchema` declared on 0 of 7 tools while every returned result already carries `structuredContent`.**
   - The payload discipline exists; the declaration doesn't.
-  - Fix: pin and declare the stable shapes, `flow_status` and the attention envelopes first (§5).
+  - Fix: pin and declare the stable shapes, `phlow_status` and the attention envelopes first (§5).
   - Pure declaration work against an existing behaviour.
 - **3. The `io.modelcontextprotocol/tasks` extension is declared in discover with no verified backing in phlow's own handler.**
   - `get_info` enables tools only; the declaration arrives via the rmcp layer, and `handler.rs` implements no task surface.

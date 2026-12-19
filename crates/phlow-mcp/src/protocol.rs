@@ -46,7 +46,8 @@ pub const CACHE_SCOPE: &str = "public";
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 /// `serverInfo.name` is `"phlow"`, the lowercase bare product name
 /// (fleet server-name convention, Owner ruling 2026-12-15). The
-/// `flow_*` tool wire names are unchanged.
+/// tool wire names were `flow_*` until the Owner-directed rename of
+/// 2026-12-19; they are `phlow_*` now (see docs/decisions.md).
 pub const SERVER_NAME: &str = "phlow";
 /// Server version reported in `serverInfo`. Single-sourced from
 /// the crate version (named delta, 2026-12-02): the literal "1.0.0"
@@ -55,7 +56,7 @@ pub const SERVER_NAME: &str = "phlow";
 /// server.json / the agent card / crates.io.
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Instructions reported on discover.
-pub const INSTRUCTIONS: &str = "Trusted workspace named checks only. Missing checks never verify.";
+pub const INSTRUCTIONS: &str = "Trusted workspace named checks only. Missing checks never verify. Tool names were renamed flow_* -> phlow_* on 2026-12-19 (phlow-mcp 0.2.0); the old flow_* names are not served.";
 
 /// JSON-RPC parse error (malformed frame, non-finite number, over-deep nesting).
 pub const PARSE_ERROR: i32 = -32700;
@@ -74,7 +75,7 @@ pub const INTERNAL_ERROR: i32 = -32603;
 /// carried no annotations).
 #[derive(Debug, Clone)]
 pub struct ToolSpec {
-    /// Wire name, e.g. `"flow_run"`.
+    /// Wire name, e.g. `"phlow_run"`.
     pub name: &'static str,
     /// Human description reported by `tools/list`.
     pub description: &'static str,
@@ -98,7 +99,7 @@ fn read_annotations() -> ToolAnnotations {
 static TOOL_SPECS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
     vec![
         ToolSpec {
-            name: "flow_run",
+            name: "phlow_run",
             description: "Bounded local planner/coder/reviewer run with real verification",
             input_schema: json!({
                 "type": "object",
@@ -116,7 +117,7 @@ static TOOL_SPECS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
                 .open_world(false),
         },
         ToolSpec {
-            name: "flow_status",
+            name: "phlow_status",
             description: "Local health, configured models/checks, editor capabilities",
             input_schema: json!({
                 "type": "object",
@@ -126,7 +127,7 @@ static TOOL_SPECS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             annotations: read_annotations(),
         },
         ToolSpec {
-            name: "flow_check",
+            name: "phlow_check",
             description: "Run operator-configured named checks; never arbitrary argv",
             input_schema: json!({
                 "type": "object",
@@ -143,7 +144,7 @@ static TOOL_SPECS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
                 .open_world(false),
         },
         ToolSpec {
-            name: "flow_attention_alignment",
+            name: "phlow_attention_alignment",
             description: "Alignment between your published focus and a partner agent's focus (same saliency snapshot only)",
             input_schema: json!({
                 "type": "object",
@@ -154,7 +155,7 @@ static TOOL_SPECS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             annotations: read_annotations(),
         },
         ToolSpec {
-            name: "flow_attention_decide",
+            name: "phlow_attention_decide",
             description: "Coordination decision against a partner agent's focus: parallel, serialize, or reject (stale frame)",
             input_schema: json!({
                 "type": "object",
@@ -165,7 +166,7 @@ static TOOL_SPECS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             annotations: read_annotations(),
         },
         ToolSpec {
-            name: "flow_attention_focus",
+            name: "phlow_attention_focus",
             description: "Read a partner agent's currently advertised focus from the coordination board",
             input_schema: json!({
                 "type": "object",
@@ -176,7 +177,7 @@ static TOOL_SPECS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             annotations: read_annotations(),
         },
         ToolSpec {
-            name: "flow_attention_publish",
+            name: "phlow_attention_publish",
             description: "Publish your attention focus (ordered salient targets + saliency snapshot hash) to the coordination board",
             input_schema: json!({
                 "type": "object",
@@ -205,7 +206,7 @@ static TOOL_SPECS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
                 .open_world(false),
         },
         ToolSpec {
-            name: "flow_attention_lease",
+            name: "phlow_attention_lease",
             description: "Mint a bloch attention lease for your own caller identity on a repo: reads bloch's current fencing generation via tracker_state and writes the lease into the board export file bloch's serve policy reads (explicit issuance act; expiry hours-bounded, default 4h, max 12h)",
             input_schema: json!({
                 "type": "object",
@@ -249,8 +250,8 @@ pub fn rmcp_tool(spec: &ToolSpec) -> Tool {
         .clone();
     let mut tool = Tool::new(spec.name, spec.description, Arc::new(schema));
     tool.annotations = Some(spec.annotations.clone());
-    if spec.name == "flow_status" {
-        // The MCP Apps board (SEP-1865) renders flow_status's data;
+    if spec.name == "phlow_status" {
+        // The MCP Apps board (SEP-1865) renders phlow_status's data;
         // hosts read this link from the tool definition to prefetch
         // and render it. The tool's results are unchanged.
         tool.meta = Some(crate::app::tool_ui_meta());
@@ -287,26 +288,26 @@ mod tests {
     #[test]
     fn tool_catalog_is_the_eight_tool_surface() {
         // The first three tools mirror Python `flow serve`; the four
-        // `flow_attention_*` tools are the Rust port's joint-attention
+        // `phlow_attention_*` tools are the Rust port's joint-attention
         // extension (crate `phlow-attention`) and have no Python twin;
-        // `flow_attention_lease` is the bloch lease export (the board
+        // `phlow_attention_lease` is the bloch lease export (the board
         // as issuer, bloch SPEC §9.2) and likewise has no Python twin.
         let specs = tool_specs();
         assert_eq!(
             specs.iter().map(|s| s.name).collect::<Vec<_>>(),
             [
-                "flow_run",
-                "flow_status",
-                "flow_check",
-                "flow_attention_alignment",
-                "flow_attention_decide",
-                "flow_attention_focus",
-                "flow_attention_publish",
-                "flow_attention_lease"
+                "phlow_run",
+                "phlow_status",
+                "phlow_check",
+                "phlow_attention_alignment",
+                "phlow_attention_decide",
+                "phlow_attention_focus",
+                "phlow_attention_publish",
+                "phlow_attention_lease"
             ]
         );
         assert_eq!(
-            tool_spec("flow_run").unwrap().description,
+            tool_spec("phlow_run").unwrap().description,
             specs[0].description
         );
         assert!(tool_spec("nope").is_none());
@@ -324,12 +325,12 @@ mod tests {
             assert!(a.open_world_hint.is_some(), "{}", spec.name);
             assert_eq!(a.open_world_hint, Some(false), "{}", spec.name);
         }
-        let run = &tool_spec("flow_run").unwrap().annotations;
+        let run = &tool_spec("phlow_run").unwrap().annotations;
         assert_eq!(run.read_only_hint, Some(false));
         assert_eq!(run.destructive_hint, Some(true));
-        let status = &tool_spec("flow_status").unwrap().annotations;
+        let status = &tool_spec("phlow_status").unwrap().annotations;
         assert_eq!(status.read_only_hint, Some(true));
-        let publish = &tool_spec("flow_attention_publish").unwrap().annotations;
+        let publish = &tool_spec("phlow_attention_publish").unwrap().annotations;
         assert_eq!(publish.read_only_hint, Some(false));
         assert_eq!(publish.idempotent_hint, Some(false));
     }

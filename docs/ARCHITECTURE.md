@@ -63,7 +63,7 @@ graph TB
         TOOLS["phlow-tools<br/>file_ops · shell · lsp_check · web_search · registry"]
         CHECKS["phlow-checks<br/>operator-approved named checks, exact argv"]
         LLM["phlow-llm<br/>Ollama backend · loopback only"]
-        MCPSRV["phlow-mcp · server<br/>tools: flow_run · flow_check · flow_status"]
+        MCPSRV["phlow-mcp · server<br/>tools: phlow_run · phlow_check · phlow_status"]
         EDITOR["phlow-editor<br/>bridge · contract · socket"]
         CODEGEN["phlow-codegen<br/>app profiles · validator · 256-file cap"]
         SELFIMP["phlow-self-improve<br/>feedback · prompt evolution<br/>disabled by default"]
@@ -129,7 +129,7 @@ Notes:
 
 - The `flow` compatibility binary alias is gone; the only binary is `phlow`
   (`crates/phlow-cli/src/bin/phlow.rs`).
-- The MCP tool names `flow_run`, `flow_check`, `flow_status` are deliberately
+- The MCP tool names `phlow_run`, `phlow_check`, `phlow_status` are deliberately
   **not** renamed: they are the wire contract existing clients speak. Renaming
   them would silently break clients; any rename needs a versioned migration.
 - `phlow-inference` is a pre-existing crate (not part of the port) that now
@@ -308,8 +308,8 @@ sequenceDiagram
     K->>S: {"jsonrpc":"2.0","id":1,"method":"initialize",...} (stdin line)
     S-->>K: {"jsonrpc":"2.0","id":1,"result":{...}} (stdout line)
     K->>S: {"jsonrpc":"2.0","id":2,"method":"tools/list",...}
-    S-->>K: {"jsonrpc":"2.0","id":2,"result":{"tools":[...]}} (flow_run, flow_check, flow_status)
-    K->>S: {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"flow_run","arguments":{"task":"..."}}}
+    S-->>K: {"jsonrpc":"2.0","id":2,"result":{"tools":[...]}} (phlow_run, phlow_check, phlow_status)
+    K->>S: {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"phlow_run","arguments":{"task":"..."}}}
     S->>R: dispatch to Runtime (same path as CLI run)
     R-->>S: report
     S-->>K: {"jsonrpc":"2.0","id":3,"result":{...}}

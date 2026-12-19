@@ -140,7 +140,7 @@ fn completed_run_leaves_exactly_one_outcome_row() {
     let store = OutcomeStore::open(&db).expect("store opens");
     assert_eq!(store.count_for_run(&run_id).unwrap(), 1);
     let row = store.get(&run_id).unwrap().expect("row exists");
-    assert_eq!(row.outcome.task_class, "flow_run");
+    assert_eq!(row.outcome.task_class, "phlow_run");
     assert_eq!(row.outcome.status, report["status"].as_str().unwrap());
     assert_eq!(row.outcome.cycles, report["cycles"].as_u64().unwrap());
     assert_eq!(

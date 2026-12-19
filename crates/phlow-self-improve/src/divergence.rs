@@ -649,7 +649,7 @@ mod tests {
         // Adversarial: no roles, no changed files, no cycles — the
         // derivation is all zeros, never a panic or an invention.
         let report = serde_json::json!({"status": "error"});
-        let d = derive_divergence("run-3", "flow_run", &report, "phlow", "nsfw");
+        let d = derive_divergence("run-3", "phlow_run", &report, "phlow", "nsfw");
         assert_eq!(d.planned_steps, 0);
         assert_eq!(d.executed_steps, 0);
         assert_eq!(d.untracked_steps, 0);

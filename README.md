@@ -226,7 +226,7 @@ signal-owner thread at import time); connection creation, requests and close sta
 on one owning worker. Editor request timeout defaults to 120 seconds and is
 configurable from 0.1–660 seconds. Model and check timeouts have separate units.
 SCIP support is decoded JSON supplied by Rose, not raw protobuf decoding.
-No reverse `flow_run` calls are exposed.
+No reverse `phlow_run` calls are exposed.
 
 ### MCP wire contract
 
@@ -237,9 +237,9 @@ Send `initialize`, then `notifications/initialized`, before `tools/list` or
 
 | Tool | Arguments |
 |---|---|
-| `flow_status` | `{}` |
-| `flow_run` | `{"task":"..."}` |
-| `flow_check` | `{}` or `{"name":"configured-name"}` |
+| `phlow_status` | `{}` |
+| `phlow_run` | `{"task":"..."}` |
+| `phlow_check` | `{}` or `{"name":"configured-name"}` |
 
 Tool responses contain `content=[{type:"text",text:"<JSON report>"}]`,
 `structuredContent=report`, and `isError` for non-ok outcomes. The MCP tool list

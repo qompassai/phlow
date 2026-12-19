@@ -14,7 +14,7 @@
 //!   argument depth (16) and argument nodes (4,096) are all capped with named
 //!   constants. No unbounded recursion anywhere.
 //! - Role gates: the planner and reviewer are read-only; only the coder gets
-//!   `file_write`/`flow_check`, and only when `--trusted`.
+//!   `file_write`/`phlow_check`, and only when `--trusted`.
 //! - Host verification: reviewer approval never substitutes for host-run
 //!   checks. Changed files are fingerprinted before and after review; any
 //!   drift marks verification `"stale"`.

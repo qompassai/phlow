@@ -26,7 +26,7 @@ construction.
 | Field | Source |
 |---|---|
 | `run_id` | Minted by the runtime: `run-<pid>-<unix-nanos>-<counter>` |
-| `task_class` | Caller classification; the runtime passes `flow_run` until intake classes land (PH-6) |
+| `task_class` | Caller classification; the runtime passes `phlow_run` until intake classes land (PH-6) |
 | `plan` | Planner role's summary from the run report |
 | `checks_json` | `[{name, status}]` from the report's host-verification checks |
 | `reviewer_verdict` | Reviewer role's `approved` flag (`approved`/`not_approved`), else its status |

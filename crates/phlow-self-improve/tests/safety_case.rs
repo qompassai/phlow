@@ -86,7 +86,7 @@ fn run_history_is_append_only_and_exactly_one_row() {
     let store = OutcomeStore::open(&db).unwrap();
     let row = RunOutcome {
         run_id: "run-1".to_owned(),
-        task_class: "flow_run".to_owned(),
+        task_class: "phlow_run".to_owned(),
         plan: "plan".to_owned(),
         checks_json: "[]".to_owned(),
         reviewer_verdict: None,

@@ -5,16 +5,16 @@
 //! The policy below is the first coverage wiring: `fields`
 //! verifiers on the flow tools whose successful results
 //! actually reach the record seam with a producer-fixed
-//! shape — `flow_status` (the health census) and
-//! `flow_attention_publish` (the board write receipt). The
+//! shape — `phlow_status` (the health census) and
+//! `phlow_attention_publish` (the board write receipt). The
 //! remaining tools declare no verifier, each for a named
-//! reason: `flow_run`'s reports never reach this seam at all
+//! reason: `phlow_run`'s reports never reach this seam at all
 //! (the server classifies any runtime result whose `status`
 //! is not "ok" as an error, and run reports carry
 //! "verified"/"unverified" — so they are never recorded, a
 //! pre-existing seam boundary this wiring names rather than
-//! papers over); `flow_check` has two result shapes by
-//! design; `flow_attention_focus`'s payload is nullable by
+//! papers over); `phlow_check` has two result shapes by
+//! design; `phlow_attention_focus`'s payload is nullable by
 //! design; the alignment/decide payloads are serialised
 //! scores this wiring does not pin.
 //!
@@ -31,7 +31,7 @@ const POLICY: &str = r#"
 version = 1
 
 [[tools]]
-name = "flow_status"
+name = "phlow_status"
 verifies = [{ kind = "fields", fields = [
     { name = "status", type = "string" },
     { name = "workspace", type = "string" },
@@ -45,13 +45,13 @@ verifies = [{ kind = "fields", fields = [
 ] }]
 
 [[tools]]
-name = "flow_run"
+name = "phlow_run"
 
 [[tools]]
-name = "flow_check"
+name = "phlow_check"
 
 [[tools]]
-name = "flow_attention_publish"
+name = "phlow_attention_publish"
 verifies = [{ kind = "fields", fields = [
     { name = "status", type = "string" },
     { name = "agent_id", type = "string" },
@@ -59,16 +59,16 @@ verifies = [{ kind = "fields", fields = [
 ] }]
 
 [[tools]]
-name = "flow_attention_focus"
+name = "phlow_attention_focus"
 
 [[tools]]
-name = "flow_attention_alignment"
+name = "phlow_attention_alignment"
 
 [[tools]]
-name = "flow_attention_decide"
+name = "phlow_attention_decide"
 
 [[tools]]
-name = "flow_attention_lease"
+name = "phlow_attention_lease"
 "#;
 
 /// The status shape `phlow-runtime`'s `status()` builds
@@ -121,7 +121,7 @@ fn a_well_formed_status_passes_byte_identical() {
     let mut runtime = FakeRuntime::ok();
     runtime.status_result = status.clone();
     let mut server = trajectory_server(runtime);
-    let outcome = server.call_tool("flow_status", &json!({}), Some("alice"));
+    let outcome = server.call_tool("phlow_status", &json!({}), Some("alice"));
     assert_eq!(result_of(&outcome), Some(&status), "{outcome:?}");
 }
 
@@ -131,7 +131,7 @@ fn a_check_result_passes_byte_identical() {
     let mut runtime = FakeRuntime::ok();
     runtime.check_result = checks.clone();
     let mut server = trajectory_server(runtime);
-    let outcome = server.call_tool("flow_check", &json!({"name": "tests"}), Some("alice"));
+    let outcome = server.call_tool("phlow_check", &json!({"name": "tests"}), Some("alice"));
     assert_eq!(result_of(&outcome), Some(&checks), "{outcome:?}");
 }
 
@@ -141,7 +141,7 @@ fn an_unverified_tool_passes_any_content() {
     let mut runtime = FakeRuntime::ok();
     runtime.check_result = weird.clone();
     let mut server = trajectory_server(runtime);
-    let outcome = server.call_tool("flow_check", &json!({"name": "tests"}), Some("alice"));
+    let outcome = server.call_tool("phlow_check", &json!({"name": "tests"}), Some("alice"));
     assert_eq!(result_of(&outcome), Some(&weird), "{outcome:?}");
 }
 
@@ -156,7 +156,7 @@ fn an_attention_publish_receipt_passes_its_shape() {
             "targets": ["crates/phlow-mcp"],
         }
     });
-    let outcome = server.call_tool("flow_attention_publish", &focus, Some("alice"));
+    let outcome = server.call_tool("phlow_attention_publish", &focus, Some("alice"));
     let result = result_of(&outcome).expect("publish executes and verifies");
     assert_eq!(result["status"], json!("ok"));
     assert_eq!(result["agent_id"], json!("alice"));
@@ -176,11 +176,11 @@ fn a_lying_status_is_withheld_and_refused() {
     let mut runtime = FakeRuntime::ok();
     runtime.status_result = lying;
     let mut server = trajectory_server(runtime);
-    let outcome = server.call_tool("flow_status", &json!({}), Some("alice"));
+    let outcome = server.call_tool("phlow_status", &json!({}), Some("alice"));
     assert!(result_of(&outcome).is_none(), "{outcome:?}");
     let message = refusal_of(&outcome).expect("the call is refused");
     assert!(
-        message.starts_with("phlowgard: result verification failed for tool flow_status"),
+        message.starts_with("phlowgard: result verification failed for tool phlow_status"),
         "{message}"
     );
     assert!(message.contains("fields"), "{message}");
@@ -201,11 +201,11 @@ fn a_status_missing_a_field_is_withheld() {
     let mut runtime = FakeRuntime::ok();
     runtime.status_result = status;
     let mut server = trajectory_server(runtime);
-    let outcome = server.call_tool("flow_status", &json!({}), Some("alice"));
+    let outcome = server.call_tool("phlow_status", &json!({}), Some("alice"));
     assert!(result_of(&outcome).is_none(), "{outcome:?}");
     let message = refusal_of(&outcome).expect("the call is refused");
     assert!(
-        message.contains("flow_status") && message.contains("busy"),
+        message.contains("phlow_status") && message.contains("busy"),
         "{message}"
     );
 }
@@ -218,11 +218,11 @@ fn the_hybrid_gate_withholds_the_same_way() {
     runtime.status_result = lying;
     let mut server = McpServer::new(runtime);
     server.set_hybrid_gate(HybridGate::from_toml(POLICY).expect("policy loads"));
-    let outcome = server.call_tool("flow_status", &json!({}), Some("alice"));
+    let outcome = server.call_tool("phlow_status", &json!({}), Some("alice"));
     assert!(result_of(&outcome).is_none(), "{outcome:?}");
     let message = refusal_of(&outcome).expect("the call is refused");
     assert!(
-        message.contains("result verification failed for tool flow_status"),
+        message.contains("result verification failed for tool phlow_status"),
         "{message}"
     );
 }
@@ -231,13 +231,13 @@ fn the_hybrid_gate_withholds_the_same_way() {
 fn the_gate_records_the_rejection_and_no_result() {
     let mut gate = TrajectoryGate::from_toml(POLICY).expect("policy loads");
     let decision = gate
-        .propose("alice", None, "flow_status", &json!({}))
+        .propose("alice", None, "phlow_status", &json!({}))
         .expect("propose");
     assert!(decision.is_allow());
     let mut lying = honest_status();
     lying["trusted"] = json!("yes");
     let error = gate
-        .record_result_with_output("alice", None, "flow_status", decision.digest(), &lying)
+        .record_result_with_output("alice", None, "phlow_status", decision.digest(), &lying)
         .expect_err("the lying status must not record");
     let RecordError::Verification(failure) = error else {
         panic!("expected a verification failure, got {error:?}");

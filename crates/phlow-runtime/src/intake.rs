@@ -1491,11 +1491,11 @@ mod tests {
             },
             max_task_chars: 100_000,
             workspace_root: PathBuf::from("/work"),
-            tool_universe: ["file_list", "file_read", "file_write", "flow_check"]
+            tool_universe: ["file_list", "file_read", "file_write", "phlow_check"]
                 .iter()
                 .map(|name| (*name).to_owned())
                 .collect(),
-            write_tools: ["file_write", "flow_check"]
+            write_tools: ["file_write", "phlow_check"]
                 .iter()
                 .map(|name| (*name).to_owned())
                 .collect(),

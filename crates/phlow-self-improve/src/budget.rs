@@ -3,7 +3,7 @@
 //!
 //! PH-1's `run_outcomes` rows record what a run used (cycles, tool
 //! calls, model calls, wall time) and how it ended, but the runtime
-//! stamps every row's `task_class` with its surface name (`flow_run`)
+//! stamps every row's `task_class` with its surface name (`phlow_run`)
 //! until intake classes land (PH-6), and the row's `model_ids` are a
 //! set, not a per-role assignment. Per-class fitting and per-model
 //! reviewer calibration therefore join the rows with a **caller-side

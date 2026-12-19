@@ -47,7 +47,7 @@ use crate::PROVENANCE_SOURCES_MAX;
 use crate::label::Label;
 
 /// A source id: a namespaced string the runtime assigns at
-/// ingress (`tool:flow_check`, `peer:ext`, …). An alias, not a
+/// ingress (`tool:phlow_check`, `peer:ext`, …). An alias, not a
 /// wrapper: the fold inserts policy source names and sender names
 /// verbatim, and a wrapper type would add conversion friction at
 /// every minting point without adding a check.

@@ -22,7 +22,7 @@
 //!
 //! Per task the pass records: run status, verified, the coder role
 //! state (status, turns, error, closing-turn and anytime_snapshot
-//! engagement), every coder `flow_check` event with its rung-2
+//! engagement), every coder `phlow_check` event with its rung-2
 //! instrumentation (`check_name` — null means the unnamed all-checks
 //! call — and `check_results`), wall-clock ms, and model calls. The
 //! full report for each task is written beside the results file as
@@ -100,17 +100,17 @@ fn role_state(report: &Value, role: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// The coder's `flow_check` events, with the rung-2 instrumentation:
+/// The coder's `phlow_check` events, with the rung-2 instrumentation:
 /// `check_name` is null for the unnamed (all-checks) call and the
 /// called name string for a named call.
-fn coder_flow_checks(report: &Value) -> Vec<Value> {
+fn coder_phlow_checks(report: &Value) -> Vec<Value> {
     report["events"]
         .as_array()
         .map(|events| {
             events
                 .iter()
                 .filter(|event| {
-                    event["role"] == json!("coder") && event["tool"] == json!("flow_check")
+                    event["role"] == json!("coder") && event["tool"] == json!("phlow_check")
                 })
                 .map(|event| {
                     json!({
@@ -210,12 +210,12 @@ fn live_coder_variant_probe() {
         let wall_ms = started.elapsed().as_millis();
         let coder = role_state(&report, "coder");
         let reviewer = role_state(&report, "reviewer");
-        let flow_checks = coder_flow_checks(&report);
-        let named = flow_checks
+        let phlow_checks = coder_phlow_checks(&report);
+        let named = phlow_checks
             .iter()
             .filter(|call| call["check_name"].is_string())
             .count();
-        let unnamed = flow_checks
+        let unnamed = phlow_checks
             .iter()
             .filter(|call| {
                 call["check_name_present"] == json!(true) && call["check_name"].is_null()
@@ -244,10 +244,10 @@ fn live_coder_variant_probe() {
                 .unwrap_or(Value::Null),
             "reviewer_status": reviewer["status"],
             "reviewer_approved": reviewer.get("approved").cloned().unwrap_or(Value::Null),
-            "flow_check_calls": flow_checks.len(),
-            "flow_check_named": named,
-            "flow_check_unnamed": unnamed,
-            "flow_checks": flow_checks,
+            "phlow_check_calls": phlow_checks.len(),
+            "phlow_check_named": named,
+            "phlow_check_unnamed": unnamed,
+            "phlow_checks": phlow_checks,
             "anytime_snapshot": snapshot,
             "anytime_engaged": !snapshot.is_null(),
             "anytime_restored": snapshot["restored"] == json!(true),

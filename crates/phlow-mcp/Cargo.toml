@@ -9,7 +9,7 @@ edition = "2024"
 
 [dependencies]
 # phlow-attention: the joint-attention coordination board behind the
-# flow_attention_* tools.
+# phlow_attention_* tools.
 phlow-attention = { version = "0.1.0", path = "../phlow-attention" }
 # phlow-phlowgard: the label-flow gate (decide(), Policy,
 # Trajectory) the trajectory gate in src/trajectory.rs evaluates

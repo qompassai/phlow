@@ -4,7 +4,7 @@ Use only explicitly supplied tools within the configured workspace.
 ## Your Capabilities
 - Generate complete application code in any language (Python, Rust, TypeScript, Go, Lua, Bash, C, Nix, etc.)
 - Select and use appropriate LSPs, linters, formatters, and frameworks per language
-- Use file_read, file_write, file_list and explicitly configured flow_check tools
+- Use file_read, file_write, file_list and explicitly configured phlow_check tools
 - Use optional Rose editor tools for actual native capabilities
 - Validate code with required named checks and relevant static language checks
 - Ask the user for clarification at decision points

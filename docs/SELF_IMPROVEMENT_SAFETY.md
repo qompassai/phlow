@@ -40,7 +40,7 @@ implicit-execution tools are fail-closed denials, preserved as typed
 values in `phlow-checks::disabled`:
 
 - `shell_exec` → *"Arbitrary commands and cwd overrides are
-  disabled. Configure exact named check argv and use flow_check."*
+  disabled. Configure exact named check argv and use phlow_check."*
 - `lsp_check` → *"No implicit language command execution. Configure
   a named lint/typecheck in operator TOML or attach Rose's native
   editor tools."*

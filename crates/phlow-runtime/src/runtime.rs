@@ -68,7 +68,7 @@ const SNAPSHOT_FILE_BYTES_MAX: u64 = 16 * 1024 * 1024;
 /// Best-of-k workspace snapshot cap: total bytes per snapshot.
 const SNAPSHOT_TOTAL_BYTES_MAX: u64 = 64 * 1024 * 1024;
 /// Cap on the per-check (name, status) pairs recorded on one
-/// `flow_check` event (D-1075 rung 2 instrumentation). Configured check
+/// `phlow_check` event (D-1075 rung 2 instrumentation). Configured check
 /// counts are operator-bounded, but an event is a report artifact and
 /// stays bounded regardless of configuration size.
 const CHECK_EVENT_RESULTS_MAX: usize = 64;
@@ -311,7 +311,7 @@ struct WorkspaceSnapshot {
 }
 
 /// The score of one coder workspace state, derived from the
-/// `flow_check` result the model actually received (D-1075 rung 2).
+/// `phlow_check` result the model actually received (D-1075 rung 2).
 ///
 /// The tuple is `(aggregate_rank, ok_checks)`, compared
 /// lexicographically — verification-first, in the `candidate_rank`
@@ -320,7 +320,7 @@ struct WorkspaceSnapshot {
 /// `error`, `timeout`, `unavailable`); ties on the aggregate break on
 /// the count of checks in the result detail whose status is `ok`.
 /// A state with no check evidence at all (writes after the last
-/// `flow_check`, or no `flow_check` yet) scores `(0, 0)`, so an
+/// `phlow_check`, or no `phlow_check` yet) scores `(0, 0)`, so an
 /// unverified trailing state never displaces a scored snapshot, and
 /// snapshot ties keep the earliest snapshot (displacement requires a
 /// strictly greater score).
@@ -330,7 +330,7 @@ struct AnytimeScore {
     ok_checks: u64,
 }
 
-/// Score a `flow_check` result value; total over every result shape
+/// Score a `phlow_check` result value; total over every result shape
 /// the checks runner can return, including the compact unknown-name
 /// report (no `checks` array → zero ok checks, aggregate as reported).
 fn anytime_score(result: &Value) -> AnytimeScore {
@@ -356,14 +356,14 @@ fn anytime_score(result: &Value) -> AnytimeScore {
 }
 
 /// The coder's retained anytime candidate (D-1075 rung 2): the best
-/// scored workspace state seen at a `flow_check` in the current coder
+/// scored workspace state seen at a `phlow_check` in the current coder
 /// stage, held so budget exhaustion can restore it over a worse final
 /// state. The tree capture reuses the best-of-k snapshot/restore
 /// primitives; `changed` mirrors [`CandidateOutcome`] `changed`
 /// (path → bytes, `None` = absent) for the run-ledger repair on
 /// restore.
 struct AnytimeSnapshot {
-    /// The role turn whose `flow_check` produced this score.
+    /// The role turn whose `phlow_check` produced this score.
     turn: u64,
     /// The score that retained this snapshot.
     score: AnytimeScore,
@@ -395,11 +395,11 @@ fn anytime_snapshot_record(
 }
 
 /// Per-coder-stage tracking for the anytime contract (D-1075 rung 2):
-/// the score of the most recent `flow_check` result and whether any
+/// the score of the most recent `phlow_check` result and whether any
 /// successful write landed after it. Reset at every coder stage start.
 #[derive(Default)]
 struct CoderStage {
-    /// Score of the latest `flow_check` result this stage, if any.
+    /// Score of the latest `phlow_check` result this stage, if any.
     last_check_score: Option<AnytimeScore>,
     /// A `file_write` succeeded after that result was received.
     wrote_after_check: bool,
@@ -628,7 +628,7 @@ pub struct Runtime<L: LlmTransport, E: EditorTransport> {
     coder_contract_variant: ContractVariant,
     /// The retained anytime snapshot for the coder stage currently in
     /// `role` (D-1075 rung 2); `None` outside a coder stage and until
-    /// the stage's first scored `flow_check`. Single-role-at-a-time
+    /// the stage's first scored `phlow_check`. Single-role-at-a-time
     /// execution (the writer lock) means one slot suffices.
     anytime_snapshot: Option<AnytimeSnapshot>,
     /// Score/write tracking for the current coder stage; see
@@ -885,7 +885,7 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
     }
 
     /// The installed gate's shared board, if any. The MCP server adopts
-    /// it (`McpServer::set_attention_board`) so the `flow_attention_*`
+    /// it (`McpServer::set_attention_board`) so the `phlow_attention_*`
     /// tools and the dispatch gate coordinate over one board.
     pub fn attention_board(
         &self,
@@ -1150,9 +1150,9 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
                 self.note_write(&path);
                 Ok(crate::report::write_result_to_value(&result))
             }
-            "flow_check" => Ok(self.run_checks(
+            "phlow_check" => Ok(self.run_checks(
                 args.get("name").and_then(|name| name.as_str()),
-                "model.flow_check",
+                "model.phlow_check",
             )),
             _ if phlow_editor::contract::EDITOR_TOOLS.contains(&name) => {
                 self.editor_tool(name, args)
@@ -1282,13 +1282,13 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
             .expect("normalized calls carry function objects");
         let name = function.get("name").cloned().unwrap_or(Value::Null);
         let result = self.run_tool_call(role, &name, function);
-        let check_call = flow_check_call(&name, function);
+        let check_call = phlow_check_call(&name, function);
         if role == "coder" {
             // Anytime tracking (D-1075 rung 2) happens per call, in
             // dispatch order, so a write batched after a check in the
             // same turn is correctly seen as unscored trailing work.
             match name.as_str() {
-                Some("flow_check") => self.note_coder_check(state, &result),
+                Some("phlow_check") => self.note_coder_check(state, &result),
                 Some("file_write")
                     if result.get("status") == Some(&Value::String("ok".to_owned())) =>
                 {
@@ -1422,7 +1422,7 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
     /// needs no closing turn.
     ///
     /// Third deviation, D-1075 rung 2 (coder only): the anytime
-    /// contract. Each coder `flow_check` result scores the workspace
+    /// contract. Each coder `phlow_check` result scores the workspace
     /// state it describes ([`anytime_score`]); a strictly better score
     /// retains a full-tree snapshot ([`Runtime::note_coder_check`]).
     /// On budget exhaustion the retained snapshot is restored when it
@@ -1741,7 +1741,7 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
         None
     }
 
-    /// Score one coder `flow_check` result and retain a snapshot of
+    /// Score one coder `phlow_check` result and retain a snapshot of
     /// the workspace state it describes when it strictly outranks the
     /// retained snapshot (D-1075 rung 2). Ties keep the earliest
     /// snapshot. A state whose full-tree capture fails a snapshot cap
@@ -1792,7 +1792,7 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
     /// On coder budget exhaustion: restore the retained anytime
     /// snapshot when it strictly outranks the final state (D-1075
     /// rung 2). The final state's score is the stage's last
-    /// `flow_check` score, or `(0, 0)` when writes landed after that
+    /// `phlow_check` score, or `(0, 0)` when writes landed after that
     /// check (an unscored trailing state) or no check ever ran. A
     /// restore rewinds the workspace via the best-of-k restore
     /// primitive and repairs the run ledger to the snapshot's changed
@@ -2015,13 +2015,13 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
     }
 }
 
-/// The `flow_check` call shape for event instrumentation (D-1075
+/// The `phlow_check` call shape for event instrumentation (D-1075
 /// rung 2): `Some(Some(name))` for a named call, `Some(None)` for an
 /// unnamed (all-checks) call, `None` when the tool is not
-/// `flow_check`. Arguments that fail to parse record as unnamed —
+/// `phlow_check`. Arguments that fail to parse record as unnamed —
 /// the dispatch itself will surface the parse error as the result.
-fn flow_check_call(name: &Value, function: &Map<String, Value>) -> Option<Option<String>> {
-    if name.as_str() != Some("flow_check") {
+fn phlow_check_call(name: &Value, function: &Map<String, Value>) -> Option<Option<String>> {
+    if name.as_str() != Some("phlow_check") {
         return None;
     }
     let parsed = parse_tool_arguments(function.get("arguments")).unwrap_or(Value::Null);
@@ -2035,7 +2035,7 @@ fn flow_check_call(name: &Value, function: &Map<String, Value>) -> Option<Option
 
 /// Count a failed tool call and record its event in the report.
 ///
-/// `flow_check` events additionally carry the called check name
+/// `phlow_check` events additionally carry the called check name
 /// (`"check_name"`, `null` for an unnamed call) and the per-check
 /// `(name, status)` pairs from the result (`"check_results"`, capped
 /// at [`CHECK_EVENT_RESULTS_MAX`], no result bodies) — the rung-1
@@ -2889,7 +2889,7 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
             .config
             .agent()
             .task_class()
-            .unwrap_or("flow_run")
+            .unwrap_or("phlow_run")
             .to_owned();
         let outcome =
             phlow_self_improve::RunOutcome::from_report(&run_id, &task_class, report, wall_ms);
@@ -2957,7 +2957,7 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
             .config
             .agent()
             .task_class()
-            .unwrap_or("flow_run")
+            .unwrap_or("phlow_run")
             .to_owned();
         // This runtime's runs record the fail-closed `nsfw` content
         // label (unclassified), so retrieval is scoped with that
@@ -3527,7 +3527,7 @@ impl<L: LlmTransport, E: EditorTransport> Runtime<L, E> {
             tool_universe.insert(name.to_owned());
         }
         let write_tools: BTreeSet<String> =
-            ["editor_check", "editor_lint", "file_write", "flow_check"]
+            ["editor_check", "editor_lint", "file_write", "phlow_check"]
                 .iter()
                 .map(|name| (*name).to_owned())
                 .collect();

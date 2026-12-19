@@ -1,9 +1,9 @@
 //! Gate-triple recording battery (typed-plans corpus growth):
-//! the MCP seed-corpus generator. A scripted multi-step `flow_*`
+//! the MCP seed-corpus generator. A scripted multi-step `phlow_*`
 //! session runs through the real `McpServer` dispatch with a
 //! trajectory gate and a recorder installed; the assembled
 //! corpus is asserted for the shapes the corpus measurement
-//! found missing (multi-step plans, `flow_*` plans, trajectory-
+//! found missing (multi-step plans, `phlow_*` plans, trajectory-
 //! caused downstream blocks, an allowed-but-failed execution).
 //! When `PHLOW_TRIPLE_SEED_MCP` names a path, the run also
 //! writes the assembled corpus there (the seed-generation run);
@@ -15,41 +15,41 @@ use phlow_mcp::triple_record::{TripleRecorder, assemble_corpus, corpus_to_string
 use phlow_mcp::{CallOutcome, FakeRuntime, McpServer, TrajectoryGate};
 use serde_json::{Value, json};
 
-/// The trajectory battery's policy: `flow_run` / `flow_check`
+/// The trajectory battery's policy: `phlow_run` / `phlow_check`
 /// record a spent effect and exclude it (the cap shape), and
-/// `flow_attention_decide` requires the run effect (the
+/// `phlow_attention_decide` requires the run effect (the
 /// enablement shape). Every catalog tool has a contract.
 const POLICY: &str = r#"
 version = 1
 
 [[tools]]
-name = "flow_status"
+name = "phlow_status"
 
 [[tools]]
-name = "flow_check"
+name = "phlow_check"
 effects = ["check-spent"]
 requires = { effects_excludes = ["check-spent"] }
 
 [[tools]]
-name = "flow_run"
+name = "phlow_run"
 effects = ["run-spent"]
 requires = { effects_excludes = ["run-spent"] }
 
 [[tools]]
-name = "flow_attention_publish"
+name = "phlow_attention_publish"
 
 [[tools]]
-name = "flow_attention_focus"
+name = "phlow_attention_focus"
 
 [[tools]]
-name = "flow_attention_alignment"
+name = "phlow_attention_alignment"
 
 [[tools]]
-name = "flow_attention_decide"
+name = "phlow_attention_decide"
 requires = { effects_contains = ["run-spent"] }
 
 [[tools]]
-name = "flow_attention_lease"
+name = "phlow_attention_lease"
 "#;
 
 fn gate() -> TrajectoryGate {
@@ -94,28 +94,28 @@ fn triple_record_seedgen_mcp() {
 
     let decide_args = json!({"agent_id": "coder-1"});
     // 1: the effect-gated call is refused before the effect.
-    let before = server.call_tool("flow_attention_decide", &decide_args, Some("seed-client"));
+    let before = server.call_tool("phlow_attention_decide", &decide_args, Some("seed-client"));
     assert!(
         refused(&before),
         "decide is refused before run-spent: {before:?}"
     );
     // 2: a plain status call executes.
-    let status = server.call_tool("flow_status", &json!({}), Some("seed-client"));
+    let status = server.call_tool("phlow_status", &json!({}), Some("seed-client"));
     assert!(executed(&status), "status executes: {status:?}");
     // 3: the run records the enabling effect.
     let run = server.call_tool(
-        "flow_run",
+        "phlow_run",
         &json!({"task": "seed the corpus"}),
         Some("seed-client"),
     );
     assert!(executed(&run), "run executes: {run:?}");
     // 4: the gated call is enabled now.
-    let after = server.call_tool("flow_attention_decide", &decide_args, Some("seed-client"));
+    let after = server.call_tool("phlow_attention_decide", &decide_args, Some("seed-client"));
     assert!(!refused(&after), "decide is no longer refused: {after:?}");
     // 5: the identical run is refused by the spent-effect cap —
     // a block only the trajectory explains.
     let again = server.call_tool(
-        "flow_run",
+        "phlow_run",
         &json!({"task": "seed the corpus"}),
         Some("seed-client"),
     );
@@ -124,9 +124,9 @@ fn triple_record_seedgen_mcp() {
         "second run is refused by the cap: {again:?}"
     );
     // 6: the check cap, same shape.
-    let check = server.call_tool("flow_check", &json!({}), Some("seed-client"));
+    let check = server.call_tool("phlow_check", &json!({}), Some("seed-client"));
     assert!(executed(&check), "check executes: {check:?}");
-    let check_again = server.call_tool("flow_check", &json!({}), Some("seed-client"));
+    let check_again = server.call_tool("phlow_check", &json!({}), Some("seed-client"));
     assert!(
         refused(&check_again),
         "second check is refused: {check_again:?}"
@@ -143,7 +143,7 @@ fn triple_record_seedgen_mcp() {
     let mut server2 = McpServer::new(failing);
     server2.set_triple_recorder(Arc::clone(&recorder), "seed-mcp".to_string());
     server2.set_trajectory_gate(gate());
-    let failed = server2.call_tool("flow_status", &json!({}), Some("seed-fail"));
+    let failed = server2.call_tool("phlow_status", &json!({}), Some("seed-fail"));
     assert!(
         !executed(&failed),
         "the failing runtime does not execute: {failed:?}"
@@ -176,8 +176,8 @@ fn triple_record_seedgen_mcp() {
         triples.iter().all(|t| t["action"]["name"]
             .as_str()
             .unwrap_or("")
-            .starts_with("flow_")),
-        "every triple is a flow_* plan step"
+            .starts_with("phlow_")),
+        "every triple is a phlow_* plan step"
     );
     let main_session: Vec<&Value> = triples
         .iter()

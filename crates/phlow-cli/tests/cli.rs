@@ -400,7 +400,7 @@ fn serve_refuses_initialize_and_closes_on_eof() {
 }
 
 #[test]
-fn serve_tools_list_exposes_flow_run() {
+fn serve_tools_list_exposes_phlow_run() {
     let frame = modern_frame(2, "tools/list", serde_json::json!({}));
     let output = serve_session(&[&frame]);
     assert_eq!(output.status.code(), Some(0));
@@ -412,9 +412,9 @@ fn serve_tools_list_exposes_flow_run() {
         .iter()
         .filter_map(|tool| tool.get("name").and_then(Value::as_str))
         .collect();
-    assert!(names.contains(&"flow_run"), "tools: {names:?}");
-    assert!(names.contains(&"flow_status"), "tools: {names:?}");
-    assert!(names.contains(&"flow_check"), "tools: {names:?}");
+    assert!(names.contains(&"phlow_run"), "tools: {names:?}");
+    assert!(names.contains(&"phlow_status"), "tools: {names:?}");
+    assert!(names.contains(&"phlow_check"), "tools: {names:?}");
 }
 
 #[test]
@@ -433,7 +433,7 @@ fn serve_tools_call_status_needs_no_model() {
     let frame = modern_frame(
         3,
         "tools/call",
-        serde_json::json!({"name": "flow_status", "arguments": {}}),
+        serde_json::json!({"name": "phlow_status", "arguments": {}}),
     );
     let output = serve_session(&[&frame]);
     assert_eq!(output.status.code(), Some(0));

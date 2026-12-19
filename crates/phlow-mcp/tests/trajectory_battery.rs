@@ -32,42 +32,42 @@ use serde_json::{Map, Value, json};
 const ISSUER_SEED: [u8; 32] = [7u8; 32];
 const TASK_HASH: &str = "53fca6d84eeb6fee3d03a80af6ca86f946e48516dec522241c32ae357e2d4a8f";
 
-/// One policy for the whole battery. `flow_run` and `flow_check`
+/// One policy for the whole battery. `phlow_run` and `phlow_check`
 /// each record a spent-effect on success and exclude that same
-/// effect — the cap shape. `flow_attention_decide` requires the
+/// effect — the cap shape. `phlow_attention_decide` requires the
 /// run effect — the enablement shape. Every catalog tool has a
 /// contract (the gate's loader enforces coverage).
 const POLICY: &str = r#"
 version = 1
 
 [[tools]]
-name = "flow_status"
+name = "phlow_status"
 
 [[tools]]
-name = "flow_check"
+name = "phlow_check"
 effects = ["check-spent"]
 requires = { effects_excludes = ["check-spent"] }
 
 [[tools]]
-name = "flow_run"
+name = "phlow_run"
 effects = ["run-spent"]
 requires = { effects_excludes = ["run-spent"] }
 
 [[tools]]
-name = "flow_attention_publish"
+name = "phlow_attention_publish"
 
 [[tools]]
-name = "flow_attention_focus"
+name = "phlow_attention_focus"
 
 [[tools]]
-name = "flow_attention_alignment"
+name = "phlow_attention_alignment"
 
 [[tools]]
-name = "flow_attention_decide"
+name = "phlow_attention_decide"
 requires = { effects_contains = ["run-spent"] }
 
 [[tools]]
-name = "flow_attention_lease"
+name = "phlow_attention_lease"
 "#;
 
 static NONCE_SEQ: AtomicUsize = AtomicUsize::new(0);
@@ -110,7 +110,7 @@ fn full_server() -> McpServer<FakeRuntime> {
 }
 
 /// A passport for `task_id`, held by `planner-1`, covering
-/// `flow_check` under the `check` bundle shape (no argument
+/// `phlow_check` under the `check` bundle shape (no argument
 /// scope, no resources — the layers under test are the ceiling
 /// and the trajectory, not the passport's own confinement).
 fn passport(task_id: &str) -> String {
@@ -123,7 +123,7 @@ fn passport(task_id: &str) -> String {
         "task_hash": TASK_HASH,
         "label": "check",
         "scope_source": "label_bundle",
-        "tools": ["flow_status", "flow_check"],
+        "tools": ["phlow_status", "phlow_check"],
         "resources": [],
         "arg_scope": {},
         "iat": now() - 5,
@@ -162,10 +162,10 @@ fn t1_identical_second_call_is_denied_by_decide_over_the_trajectory() {
     let mut server = trajectory_server();
     let call = json!({"task": "do it"});
 
-    let first = server.call_tool("flow_run", &call, Some("alice"));
+    let first = server.call_tool("phlow_run", &call, Some("alice"));
     assert!(executed(&first), "first call executes: {first:?}");
 
-    let second = server.call_tool("flow_run", &call, Some("alice"));
+    let second = server.call_tool("phlow_run", &call, Some("alice"));
     let message = refusal_message(&second).expect("second call is refused");
     assert!(
         message.starts_with("phlowgard:"),
@@ -191,17 +191,17 @@ fn t1_effect_gated_call_is_enabled_by_the_recorded_effect() {
     let mut server = trajectory_server();
     let decide_args = json!({"agent_id": "coder-1"});
 
-    let before = server.call_tool("flow_attention_decide", &decide_args, Some("alice"));
+    let before = server.call_tool("phlow_attention_decide", &decide_args, Some("alice"));
     let message = refusal_message(&before).expect("gated call is refused before the effect");
     assert!(
         message.contains("has not recorded") && message.contains("run-spent"),
         "the refusal names the missing effect: {message}"
     );
 
-    let run = server.call_tool("flow_run", &json!({"task": "do it"}), Some("alice"));
+    let run = server.call_tool("phlow_run", &json!({"task": "do it"}), Some("alice"));
     assert!(executed(&run), "the enabling call executes: {run:?}");
 
-    let after = server.call_tool("flow_attention_decide", &decide_args, Some("alice"));
+    let after = server.call_tool("phlow_attention_decide", &decide_args, Some("alice"));
     assert!(
         refusal_message(&after).is_none(),
         "after the effect is recorded the gate no longer refuses \
@@ -223,7 +223,7 @@ fn t2_ceiling_permits_what_decide_blocks_and_decide_governs() {
     // has no reason against this call, at any point.
     assert!(
         PassportCeiling::default()
-            .reasons("planner-1", "flow_check", &check_map)
+            .reasons("planner-1", "phlow_check", &check_map)
             .is_empty(),
         "the ceiling permits the call T2 exercises"
     );
@@ -234,7 +234,7 @@ fn t2_ceiling_permits_what_decide_blocks_and_decide_governs() {
     ceiling_only.set_passport_gate(PassportGate::new(verifying(), PassportCeiling::default()));
     let token = passport("task-A");
     let first = ceiling_only.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &check,
         Some("planner-1"),
         Some(&token),
@@ -242,7 +242,7 @@ fn t2_ceiling_permits_what_decide_blocks_and_decide_governs() {
     );
     assert!(executed(&first), "ceiling-only first call: {first:?}");
     let second = ceiling_only.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &check,
         Some("planner-1"),
         Some(&token),
@@ -259,7 +259,7 @@ fn t2_ceiling_permits_what_decide_blocks_and_decide_governs() {
     let mut server = full_server();
     let token = passport("task-A");
     let first = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &check,
         Some("planner-1"),
         Some(&token),
@@ -267,7 +267,7 @@ fn t2_ceiling_permits_what_decide_blocks_and_decide_governs() {
     );
     assert!(executed(&first), "gated first call: {first:?}");
     let second = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &check,
         Some("planner-1"),
         Some(&token),
@@ -293,8 +293,8 @@ fn t3_without_the_trajectory_gate_the_t1_denial_does_not_occur() {
     let mut server = McpServer::new(FakeRuntime::ok());
     let call = json!({"task": "do it"});
 
-    let first = server.call_tool("flow_run", &call, Some("alice"));
-    let second = server.call_tool("flow_run", &call, Some("alice"));
+    let first = server.call_tool("phlow_run", &call, Some("alice"));
+    let second = server.call_tool("phlow_run", &call, Some("alice"));
     assert!(executed(&first), "first call executes: {first:?}");
     assert!(
         executed(&second),
@@ -309,7 +309,7 @@ fn t3_without_the_trajectory_gate_the_t1_denial_does_not_occur() {
 #[test]
 fn caller_without_identity_is_refused_and_keys_no_trajectory() {
     let mut server = trajectory_server();
-    let outcome = server.call_tool("flow_status", &json!({}), None);
+    let outcome = server.call_tool("phlow_status", &json!({}), None);
     let message = refusal_message(&outcome).expect("identity-less call is refused");
     assert!(
         message.contains("no transport identity"),
@@ -330,14 +330,14 @@ fn trajectories_are_keyed_per_caller() {
     let mut server = trajectory_server();
     let call = json!({"task": "do it"});
 
-    let alice_first = server.call_tool("flow_run", &call, Some("alice"));
+    let alice_first = server.call_tool("phlow_run", &call, Some("alice"));
     assert!(executed(&alice_first), "{alice_first:?}");
-    let alice_second = server.call_tool("flow_run", &call, Some("alice"));
+    let alice_second = server.call_tool("phlow_run", &call, Some("alice"));
     assert!(
         refusal_message(&alice_second).is_some(),
         "alice's cap is spent: {alice_second:?}"
     );
-    let bob_first = server.call_tool("flow_run", &call, Some("bob"));
+    let bob_first = server.call_tool("phlow_run", &call, Some("bob"));
     assert!(
         executed(&bob_first),
         "bob's trajectory is his own — alice's history does not bind him: {bob_first:?}"
@@ -359,7 +359,7 @@ fn trajectories_are_keyed_by_the_passports_task_binding() {
     let token_b = passport("task-B");
 
     let a_first = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &check,
         Some("planner-1"),
         Some(&token_a),
@@ -367,7 +367,7 @@ fn trajectories_are_keyed_by_the_passports_task_binding() {
     );
     assert!(executed(&a_first), "task-A first call: {a_first:?}");
     let a_second = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &check,
         Some("planner-1"),
         Some(&token_a),
@@ -378,7 +378,7 @@ fn trajectories_are_keyed_by_the_passports_task_binding() {
         "task-A's cap is spent under task-A: {a_second:?}"
     );
     let b_first = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &check,
         Some("planner-1"),
         Some(&token_b),
@@ -402,7 +402,7 @@ fn trajectories_are_keyed_by_the_passports_task_binding() {
 fn a_passport_refused_call_never_enters_the_trajectory() {
     let mut server = full_server();
     let refused = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &json!({"name": "unit-tests"}),
         Some("planner-1"),
         None,
@@ -425,10 +425,10 @@ fn a_passport_refused_call_never_enters_the_trajectory() {
 
 #[test]
 fn policy_coverage_gaps_are_load_errors() {
-    let gap = POLICY.replace("name = \"flow_run\"", "name = \"flow_rnu\"");
+    let gap = POLICY.replace("name = \"phlow_run\"", "name = \"flow_rnu\"");
     let err = TrajectoryGate::from_toml(&gap).err().expect("gap errors");
     assert!(
-        err.contains("flow_run"),
+        err.contains("phlow_run"),
         "the load error names the uncovered tool: {err}"
     );
 }

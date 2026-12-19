@@ -218,7 +218,7 @@ fn dispatch(cli: &Cli) -> Result<i32, String> {
     }
     // The joint-attention gate over one process-wide board. `serve`
     // hands the same board to the MCP server, so foci published through
-    // the `flow_attention_*` tools and the dispatch gate share one
+    // the `phlow_attention_*` tools and the dispatch gate share one
     // coordination state. The gate is consulted only when the operator
     // config enables `[attention]`.
     runtime.set_attention_gate(phlow_runtime::attention::AttentionGate::with_fresh_board(
@@ -372,7 +372,7 @@ fn serve(runtime: wiring::ProductionRuntime) -> Result<i32, String> {
     // MCP Tasks extension (SEP-2663) operator-approval hold:
     // armed only when the operator asks for it in the environment
     // (`PHLOW_TASKS_REQUIRE_APPROVAL=1`/`true`). While armed, a
-    // task-mode `flow_run` is created `input_required` and runs
+    // task-mode `phlow_run` is created `input_required` and runs
     // only when the operator approves it through `tasks/update`
     // — the A2A face's posture, carried to the task surface. With
     // the variable unset the hold is disarmed; a malformed value
@@ -392,7 +392,7 @@ fn serve(runtime: wiring::ProductionRuntime) -> Result<i32, String> {
     // Bloch lease export (bloch connection audit B2, Owner
     // ruling 2026-12-14): enabled only when the operator names
     // the lease export file in the environment. The board is
-    // bloch's lease issuer (its SPEC §9.2): `flow_attention_lease`
+    // bloch's lease issuer (its SPEC §9.2): `phlow_attention_lease`
     // mints leases into the export file bloch's serve policy
     // reads via `--leases`. Roots name the repos bloch serves —
     // the same list the bloch serve invocation takes as `--root`.

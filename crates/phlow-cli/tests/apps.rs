@@ -7,8 +7,8 @@
 //!   back, the workflow board must be listable and readable as a
 //!   `ui://` resource with the Apps MIME type (rendered live —
 //!   a focus published in this session appears in the payload),
-//!   and `flow_status` must carry the `_meta.ui.resourceUri` link.
-//! - Session B withholds the extension: `flow_status` must still
+//!   and `phlow_status` must carry the `_meta.ui.resourceUri` link.
+//! - Session B withholds the extension: `phlow_status` must still
 //!   return the complete status as ordinary text, byte-identical
 //!   to session A's — the App is an enhancement, never the only
 //!   path.
@@ -122,12 +122,12 @@ impl Session {
         frame["result"].clone()
     }
 
-    /// The raw `flow_status` result text, byte for byte.
+    /// The raw `phlow_status` result text, byte for byte.
     fn call_status_text(&mut self, client_capabilities: &Value) -> String {
         let frame = self.rpc(
             "tools/call",
             json!({
-                "name": "flow_status",
+                "name": "phlow_status",
                 "arguments": {},
                 "_meta": meta(client_capabilities.clone()),
             }),
@@ -138,7 +138,7 @@ impl Session {
         assert_ne!(
             result.get("isError").and_then(Value::as_bool),
             Some(true),
-            "flow_status errored: {frame}"
+            "phlow_status errored: {frame}"
         );
         result["content"][0]["text"]
             .as_str()
@@ -179,7 +179,7 @@ fn apps_session_negotiates_fetches_and_falls_back() {
     let frame = a.rpc(
         "tools/call",
         json!({
-            "name": "flow_attention_publish",
+            "name": "phlow_attention_publish",
             "arguments": {"focus": {
                 "agent_id": CALLER, "seq": 1, "snapshot_hash": "proofhash",
                 "targets": [TARGET],
@@ -227,8 +227,8 @@ fn apps_session_negotiates_fetches_and_falls_back() {
     let tools = frame["result"]["tools"].as_array().expect("tools array");
     let status_tool = tools
         .iter()
-        .find(|t| t["name"] == "flow_status")
-        .expect("flow_status served");
+        .find(|t| t["name"] == "phlow_status")
+        .expect("phlow_status served");
     assert_eq!(
         status_tool["_meta"]["ui"]["resourceUri"],
         app::BOARD_URI,
@@ -246,7 +246,7 @@ fn apps_session_negotiates_fetches_and_falls_back() {
     let status_b = b.call_status_text(&json!({}));
     assert_eq!(
         status_a, status_b,
-        "the flow_status text is byte-identical with and without the extension"
+        "the phlow_status text is byte-identical with and without the extension"
     );
     drop(b);
     let _ = std::fs::remove_dir_all(&root);

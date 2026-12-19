@@ -798,22 +798,22 @@ fn file_write_overwrites_like_python() {
 }
 
 #[test]
-fn untrusted_coder_cannot_flow_check() {
-    // flow_check is coder+trusted only, mirroring file_write's gate.
+fn untrusted_coder_cannot_phlow_check() {
+    // phlow_check is coder+trusted only, mirroring file_write's gate.
     let dir = testdir("nocheck");
     let mut rt = runtime(&dir, SMOKE_CHECK_TOML, false, ScriptLlm::new(vec![]));
-    let result = rt.call_tool("flow_check", &json!({}), "coder");
+    let result = rt.call_tool("phlow_check", &json!({}), "coder");
     assert_eq!(
         result,
-        json!({"status": "error", "error": "Tool 'flow_check' is unavailable for role coder"})
+        json!({"status": "error", "error": "Tool 'phlow_check' is unavailable for role coder"})
     );
 }
 
 #[test]
-fn trusted_coder_flow_check_runs() {
+fn trusted_coder_phlow_check_runs() {
     let dir = testdir("yescheck");
     let mut rt = runtime(&dir, SMOKE_CHECK_TOML, true, ScriptLlm::new(vec![]));
-    let result = rt.call_tool("flow_check", &json!({}), "coder");
+    let result = rt.call_tool("phlow_check", &json!({}), "coder");
     assert_eq!(result["status"], json!("ok"));
     assert_eq!(result["verified"], json!(true));
 }
@@ -1438,7 +1438,7 @@ fn editor_tools_unavailable_without_socket() {
 #[test]
 fn planner_and_reviewer_get_read_only_editor_tools() {
     // READ_ONLY_EDITOR_NAMES (editor_context, editor_debug, ...) are visible
-    // to every role; only file_write/flow_check are coder+trusted. This
+    // to every role; only file_write/phlow_check are coder+trusted. This
     // mirrors Python's `role == "coder" and trusted or name in
     // READ_ONLY_EDITOR_NAMES` gate.
     let dir = testdir("editor-roles");

@@ -203,7 +203,7 @@ fn modern_frame(method: &str) -> serde_json::Value {
         },
     });
     if method == "tools/call" {
-        params["name"] = serde_json::json!("flow_status");
+        params["name"] = serde_json::json!("phlow_status");
         params["arguments"] = serde_json::json!({});
     }
     serde_json::json!({

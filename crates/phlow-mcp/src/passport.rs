@@ -19,7 +19,7 @@
 //! `_meta` under [`META_PASSPORT`], the per-request nonce under
 //! [`META_PASSPORT_NONCE`]. The holder binding is the transport
 //! identity (the `_meta` clientInfo name), exactly as the
-//! attention tools already bind. The task binding for `flow_run`
+//! attention tools already bind. The task binding for `phlow_run`
 //! is the passport's `task_hash` (sha256 of the task text) checked
 //! against the call's `task` argument; other tools carry no
 //! in-band task identifier, so the token's `task_id` is itself
@@ -75,25 +75,25 @@ pub const LABEL_BUNDLES: &[(&str, &[&str])] = &[
     (
         "inspect",
         &[
-            "flow_status",
-            "flow_attention_focus",
-            "flow_attention_alignment",
-            "flow_attention_decide",
+            "phlow_status",
+            "phlow_attention_focus",
+            "phlow_attention_alignment",
+            "phlow_attention_decide",
         ],
     ),
-    ("check", &["flow_status", "flow_check"]),
+    ("check", &["phlow_status", "phlow_check"]),
     (
         "coordinate",
         &[
-            "flow_status",
-            "flow_attention_publish",
-            "flow_attention_focus",
-            "flow_attention_alignment",
-            "flow_attention_decide",
-            "flow_attention_lease",
+            "phlow_status",
+            "phlow_attention_publish",
+            "phlow_attention_focus",
+            "phlow_attention_alignment",
+            "phlow_attention_decide",
+            "phlow_attention_lease",
         ],
     ),
-    ("run", &["flow_status", "flow_check", "flow_run"]),
+    ("run", &["phlow_status", "phlow_check", "phlow_run"]),
 ];
 
 /// The tools of the bundle declared for `label`, if any.
@@ -446,14 +446,14 @@ pub fn arg_scope_violations(claims: &Claims, tool: &str, args: &Map<String, Valu
 }
 
 /// Which argument of each tool names a resource (the paper's
-/// registry of resource-naming arguments). `flow_run` /
-/// `flow_check` / `flow_status` name none.
+/// registry of resource-naming arguments). `phlow_run` /
+/// `phlow_check` / `phlow_status` name none.
 fn resource_arg(tool: &str) -> Option<&'static str> {
     match tool {
-        "flow_attention_focus" | "flow_attention_alignment" | "flow_attention_decide" => {
+        "phlow_attention_focus" | "phlow_attention_alignment" | "phlow_attention_decide" => {
             Some("agent_id")
         }
-        "flow_attention_publish" => Some("focus.agent_id"),
+        "phlow_attention_publish" => Some("focus.agent_id"),
         _ => None,
     }
 }
@@ -477,13 +477,13 @@ fn resource_arg(tool: &str) -> Option<&'static str> {
 /// Operator-configured deployment policy for the passport gate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PassportCeiling {
-    /// Operator-configured named checks (`flow_check.name`).
+    /// Operator-configured named checks (`phlow_check.name`).
     pub checks: Vec<String>,
     /// Registered attention agents (resource-naming arguments).
     pub agents: Vec<String>,
-    /// Whether `flow_run` is enabled at all.
+    /// Whether `phlow_run` is enabled at all.
     pub run_enabled: bool,
-    /// Cap on `flow_run.task` length, in bytes.
+    /// Cap on `phlow_run.task` length, in bytes.
     pub task_max_len: usize,
     /// Cap on `focus.targets` count.
     pub targets_max: usize,
@@ -521,20 +521,20 @@ impl PassportCeiling {
     pub fn reasons(&self, caller: &str, tool: &str, args: &Map<String, Value>) -> Vec<String> {
         let mut reasons = Vec::new();
         match tool {
-            "flow_run" => {
+            "phlow_run" => {
                 if !self.run_enabled {
-                    reasons.push("flow_run disabled by operator policy".to_owned());
+                    reasons.push("phlow_run disabled by operator policy".to_owned());
                 }
                 match args.get("task").and_then(Value::as_str) {
                     Some(task) if !task.is_empty() => {
                         if task.len() > self.task_max_len {
-                            reasons.push("flow_run.task exceeds policy length cap".to_owned());
+                            reasons.push("phlow_run.task exceeds policy length cap".to_owned());
                         }
                     }
-                    _ => reasons.push("flow_run.task must be a non-empty string".to_owned()),
+                    _ => reasons.push("phlow_run.task must be a non-empty string".to_owned()),
                 }
             }
-            "flow_check" => {
+            "phlow_check" => {
                 let name = args.get("name").and_then(Value::as_str);
                 if !name.is_some_and(|n| self.checks.iter().any(|c| c == n)) {
                     reasons.push(format!(
@@ -542,16 +542,16 @@ impl PassportCeiling {
                     ));
                 }
             }
-            "flow_attention_focus" | "flow_attention_alignment" | "flow_attention_decide" => {
+            "phlow_attention_focus" | "phlow_attention_alignment" | "phlow_attention_decide" => {
                 let agent = args.get("agent_id").and_then(Value::as_str);
                 if !agent.is_some_and(|a| self.agents.iter().any(|r| r == a)) {
                     reasons.push(format!("agent {agent:?} is not registered in policy"));
                 }
             }
-            "flow_attention_publish" => {
+            "phlow_attention_publish" => {
                 self.publish_reasons(caller, args, &mut reasons);
             }
-            "flow_status" => {}
+            "phlow_status" => {}
             _ => reasons.push(format!("no contract for tool {tool:?}")),
         }
         reasons
@@ -559,7 +559,7 @@ impl PassportCeiling {
 
     fn publish_reasons(&self, caller: &str, args: &Map<String, Value>, reasons: &mut Vec<String>) {
         let Some(focus) = args.get("focus").and_then(Value::as_object) else {
-            reasons.push("flow_attention_publish.focus must be an object".to_owned());
+            reasons.push("phlow_attention_publish.focus must be an object".to_owned());
             return;
         };
         if focus.get("agent_id").and_then(Value::as_str) != Some(caller) {
@@ -728,11 +728,11 @@ impl PassportGate {
         if claims.sub != caller {
             return Err("passport: caller is not the passport holder".to_owned());
         }
-        if tool == "flow_run" {
+        if tool == "phlow_run" {
             let task = args.get("task").and_then(Value::as_str).unwrap_or("");
             if sha256_hex(task) != claims.task_hash {
                 return Err(
-                    "passport: flow_run task does not match the passport task_hash".to_owned(),
+                    "passport: phlow_run task does not match the passport task_hash".to_owned(),
                 );
             }
         }

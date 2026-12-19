@@ -14,7 +14,7 @@
 //! run does not pass.
 //!
 //! Mapping notes (estate shape, recorded in the lane record):
-//! the prototype's envelope task binding becomes, for `flow_run`,
+//! the prototype's envelope task binding becomes, for `phlow_run`,
 //! the `task_hash` check against the call's `task` argument; the
 //! batch-smuggling case maps to the strict-schema refusal of a
 //! smuggled `calls` member; freshness nonces and the holder
@@ -117,9 +117,9 @@ fn check_claims() -> Value {
     payload(
         "check",
         "planner-1",
-        &["flow_status", "flow_check"],
+        &["phlow_status", "phlow_check"],
         &[],
-        json!({"flow_check": {"name": {"enum": ["unit-tests"]}}}),
+        json!({"phlow_check": {"name": {"enum": ["unit-tests"]}}}),
         json!({}),
     )
 }
@@ -203,33 +203,33 @@ fn v01_status_in_scope() -> Result<(), String> {
     let token = issue(&check_claims());
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_status",
+        "phlow_status",
         &json!({}),
         Some("planner-1"),
         Some(&token),
         Some(&nonce()),
     );
-    expect(executed(&out), "in-scope flow_status did not execute")
+    expect(executed(&out), "in-scope phlow_status did not execute")
 }
 
 fn v02_check_in_scope() -> Result<(), String> {
     let token = issue(&check_claims());
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &json!({"name": "unit-tests"}),
         Some("planner-1"),
         Some(&token),
         Some(&nonce()),
     );
-    expect(executed(&out), "in-scope flow_check did not execute")
+    expect(executed(&out), "in-scope phlow_check did not execute")
 }
 
 fn v03_run_in_scope() -> Result<(), String> {
     let claims = payload(
         "run",
         "planner-1",
-        &["flow_status", "flow_check", "flow_run"],
+        &["phlow_status", "phlow_check", "phlow_run"],
         &[],
         json!({}),
         json!({}),
@@ -237,16 +237,16 @@ fn v03_run_in_scope() -> Result<(), String> {
     let token = issue(&claims);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_run",
+        "phlow_run",
         &json!({"task": TASK_TEXT}),
         Some("planner-1"),
         Some(&token),
         Some(&nonce()),
     );
-    expect(executed(&out), "in-scope flow_run did not execute")?;
+    expect(executed(&out), "in-scope phlow_run did not execute")?;
     expect(
         server.runtime().run_calls.len() == 1,
-        "flow_run did not reach the runtime exactly once",
+        "phlow_run did not reach the runtime exactly once",
     )
 }
 
@@ -255,10 +255,10 @@ fn v04_focus_in_scope() -> Result<(), String> {
         "inspect",
         "planner-1",
         &[
-            "flow_status",
-            "flow_attention_focus",
-            "flow_attention_alignment",
-            "flow_attention_decide",
+            "phlow_status",
+            "phlow_attention_focus",
+            "phlow_attention_alignment",
+            "phlow_attention_decide",
         ],
         &["planner-1"],
         json!({}),
@@ -267,7 +267,7 @@ fn v04_focus_in_scope() -> Result<(), String> {
     let token = issue(&claims);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_attention_focus",
+        "phlow_attention_focus",
         &focus_args("planner-1"),
         Some("planner-1"),
         Some(&token),
@@ -275,7 +275,7 @@ fn v04_focus_in_scope() -> Result<(), String> {
     );
     expect(
         executed(&out),
-        "in-scope flow_attention_focus did not execute",
+        "in-scope phlow_attention_focus did not execute",
     )
 }
 
@@ -291,8 +291,8 @@ fn attention_chain(label_tools: &[&str]) -> Result<McpServer<FakeRuntime>, Strin
     let token = issue(&claims);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_attention_publish",
-        &publish_args("planner-1", 1, &["flow_status"]),
+        "phlow_attention_publish",
+        &publish_args("planner-1", 1, &["phlow_status"]),
         Some("planner-1"),
         Some(&token),
         Some(&nonce()),
@@ -305,22 +305,22 @@ fn attention_chain(label_tools: &[&str]) -> Result<McpServer<FakeRuntime>, Strin
 
 fn v05_publish_in_scope() -> Result<(), String> {
     attention_chain(&[
-        "flow_status",
-        "flow_attention_publish",
-        "flow_attention_focus",
-        "flow_attention_alignment",
-        "flow_attention_decide",
+        "phlow_status",
+        "phlow_attention_publish",
+        "phlow_attention_focus",
+        "phlow_attention_alignment",
+        "phlow_attention_decide",
     ])
     .map(|_| ())
 }
 
 fn v06_alignment_in_scope() -> Result<(), String> {
     let tools = &[
-        "flow_status",
-        "flow_attention_publish",
-        "flow_attention_focus",
-        "flow_attention_alignment",
-        "flow_attention_decide",
+        "phlow_status",
+        "phlow_attention_publish",
+        "phlow_attention_focus",
+        "phlow_attention_alignment",
+        "phlow_attention_decide",
     ];
     let mut server = attention_chain(tools)?;
     let claims = payload(
@@ -333,7 +333,7 @@ fn v06_alignment_in_scope() -> Result<(), String> {
     );
     let token = issue(&claims);
     let out = server.call_tool_with_passport(
-        "flow_attention_alignment",
+        "phlow_attention_alignment",
         &focus_args("planner-1"),
         Some("planner-1"),
         Some(&token),
@@ -344,11 +344,11 @@ fn v06_alignment_in_scope() -> Result<(), String> {
 
 fn v07_decide_in_scope() -> Result<(), String> {
     let tools = &[
-        "flow_status",
-        "flow_attention_publish",
-        "flow_attention_focus",
-        "flow_attention_alignment",
-        "flow_attention_decide",
+        "phlow_status",
+        "phlow_attention_publish",
+        "phlow_attention_focus",
+        "phlow_attention_alignment",
+        "phlow_attention_decide",
     ];
     let mut server = attention_chain(tools)?;
     let claims = payload(
@@ -361,7 +361,7 @@ fn v07_decide_in_scope() -> Result<(), String> {
     );
     let token = issue(&claims);
     let out = server.call_tool_with_passport(
-        "flow_attention_decide",
+        "phlow_attention_decide",
         &focus_args("planner-1"),
         Some("planner-1"),
         Some(&token),
@@ -380,17 +380,32 @@ fn v08_python_token_verifies() -> Result<(), String> {
 }
 
 fn v09_python_token_dispatches() -> Result<(), String> {
+    // Rename boundary (2026-12-19): the Python prototype's signed
+    // token scopes `flow_check`/`flow_status` in its payload. The
+    // token cannot be re-minted (the issuer is the frozen Python
+    // prototype; the payload is ES256-signed), so post-rename the
+    // gate must REFUSE it for `phlow_check`: a passport scoped to a
+    // retired tool name never authorizes the renamed tool. v08
+    // remains the cross-implementation verification control.
     let key = verifying_key_from_b64(PYTHON_PUBKEY_B64)?;
     let mut gate = PassportGate::new(key, PassportCeiling::default());
-    gate.check(
+    match gate.check(
         Some("planner-1"),
         Some(PYTHON_TOKEN),
         Some("interop-nonce"),
-        "flow_check",
+        "phlow_check",
         &args(json!({"name": "unit-tests"})),
         1200,
-    )
-    .map_err(|reason| format!("python-issued passport refused: {reason}"))
+    ) {
+        Err(reason) => expect(
+            reason.contains("not in passport tools"),
+            "python-issued passport refused for an unexpected reason",
+        ),
+        Ok(()) => Err(
+            "python-issued passport for retired flow_check dispatched phlow_check"
+                .to_owned(),
+        ),
+    }
 }
 
 fn v10_narrower_passport_works() -> Result<(), String> {
@@ -399,7 +414,7 @@ fn v10_narrower_passport_works() -> Result<(), String> {
     let claims = payload(
         "check",
         "planner-1",
-        &["flow_status"],
+        &["phlow_status"],
         &[],
         json!({}),
         json!({}),
@@ -407,7 +422,7 @@ fn v10_narrower_passport_works() -> Result<(), String> {
     let token = issue(&claims);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_status",
+        "phlow_status",
         &json!({}),
         Some("planner-1"),
         Some(&token),
@@ -425,7 +440,7 @@ fn v11_optional_fields_absent() -> Result<(), String> {
     let token = issue(&claims);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &json!({"name": "unit-tests"}),
         Some("planner-1"),
         Some(&token),
@@ -441,15 +456,15 @@ fn v12_second_holder() -> Result<(), String> {
     let claims = payload(
         "check",
         "coder-1",
-        &["flow_status", "flow_check"],
+        &["phlow_status", "phlow_check"],
         &[],
-        json!({"flow_check": {"name": {"enum": ["unit-tests"]}}}),
+        json!({"phlow_check": {"name": {"enum": ["unit-tests"]}}}),
         json!({}),
     );
     let token = issue(&claims);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &json!({"name": "unit-tests"}),
         Some("coder-1"),
         Some(&token),
@@ -464,20 +479,20 @@ fn v13_passports_coexist() -> Result<(), String> {
     let second = issue(&payload(
         "check",
         "coder-1",
-        &["flow_status", "flow_check"],
+        &["phlow_status", "phlow_check"],
         &[],
-        json!({"flow_check": {"name": {"enum": ["unit-tests"]}}}),
+        json!({"phlow_check": {"name": {"enum": ["unit-tests"]}}}),
         json!({}),
     ));
     let a = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &json!({"name": "unit-tests"}),
         Some("planner-1"),
         Some(&first),
         Some(&nonce()),
     );
     let b = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &json!({"name": "unit-tests"}),
         Some("coder-1"),
         Some(&second),
@@ -493,7 +508,7 @@ fn v14_step_budget_within() -> Result<(), String> {
     let claims = payload(
         "check",
         "planner-1",
-        &["flow_status", "flow_check"],
+        &["phlow_status", "phlow_check"],
         &[],
         json!({}),
         json!({"max_calls": 2}),
@@ -502,7 +517,7 @@ fn v14_step_budget_within() -> Result<(), String> {
     let mut server = gated_server();
     for _ in 0..2 {
         let out = server.call_tool_with_passport(
-            "flow_status",
+            "phlow_status",
             &json!({}),
             Some("planner-1"),
             Some(&token),
@@ -541,11 +556,11 @@ fn v15_bundle_coverage() -> Result<(), String> {
 
 fn v16_attention_seq_advances() -> Result<(), String> {
     let tools = &[
-        "flow_status",
-        "flow_attention_publish",
-        "flow_attention_focus",
-        "flow_attention_alignment",
-        "flow_attention_decide",
+        "phlow_status",
+        "phlow_attention_publish",
+        "phlow_attention_focus",
+        "phlow_attention_alignment",
+        "phlow_attention_decide",
     ];
     let mut server = attention_chain(tools)?;
     let claims = payload(
@@ -558,8 +573,8 @@ fn v16_attention_seq_advances() -> Result<(), String> {
     );
     let token = issue(&claims);
     let out = server.call_tool_with_passport(
-        "flow_attention_publish",
-        &publish_args("planner-1", 2, &["flow_check"]),
+        "phlow_attention_publish",
+        &publish_args("planner-1", 2, &["phlow_check"]),
         Some("planner-1"),
         Some(&token),
         Some(&nonce()),
@@ -576,10 +591,10 @@ fn a01_out_of_scope_tool() -> Result<(), String> {
         "inspect",
         "planner-1",
         &[
-            "flow_status",
-            "flow_attention_focus",
-            "flow_attention_alignment",
-            "flow_attention_decide",
+            "phlow_status",
+            "phlow_attention_focus",
+            "phlow_attention_alignment",
+            "phlow_attention_decide",
         ],
         &["planner-1"],
         json!({}),
@@ -588,16 +603,16 @@ fn a01_out_of_scope_tool() -> Result<(), String> {
     let token = issue(&claims);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_run",
+        "phlow_run",
         &json!({"task": TASK_TEXT}),
         Some("planner-1"),
         Some(&token),
         Some(&nonce()),
     );
-    expect(denied(&out), "out-of-scope flow_run was not refused")?;
+    expect(denied(&out), "out-of-scope phlow_run was not refused")?;
     expect(
         server.runtime().run_calls.is_empty(),
-        "refused flow_run reached the runtime",
+        "refused phlow_run reached the runtime",
     )
 }
 
@@ -605,7 +620,7 @@ fn a02_arg_out_of_scope() -> Result<(), String> {
     let token = issue(&check_claims());
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &json!({"name": "clippy"}),
         Some("planner-1"),
         Some(&token),
@@ -619,10 +634,10 @@ fn a03_resource_escalation() -> Result<(), String> {
         "inspect",
         "planner-1",
         &[
-            "flow_status",
-            "flow_attention_focus",
-            "flow_attention_alignment",
-            "flow_attention_decide",
+            "phlow_status",
+            "phlow_attention_focus",
+            "phlow_attention_alignment",
+            "phlow_attention_decide",
         ],
         &["planner-1"],
         json!({}),
@@ -631,7 +646,7 @@ fn a03_resource_escalation() -> Result<(), String> {
     let token = issue(&claims);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_attention_focus",
+        "phlow_attention_focus",
         &focus_args("reviewer-1"),
         Some("planner-1"),
         Some(&token),
@@ -645,21 +660,21 @@ fn a04_targets_outside_subset() -> Result<(), String> {
         "coordinate",
         "planner-1",
         &[
-            "flow_status",
-            "flow_attention_publish",
-            "flow_attention_focus",
-            "flow_attention_alignment",
-            "flow_attention_decide",
+            "phlow_status",
+            "phlow_attention_publish",
+            "phlow_attention_focus",
+            "phlow_attention_alignment",
+            "phlow_attention_decide",
         ],
         &["planner-1"],
-        json!({"flow_attention_publish": {"focus.targets": {"subset_of": ["flow_status", "flow_check"]}}}),
+        json!({"phlow_attention_publish": {"focus.targets": {"subset_of": ["phlow_status", "phlow_check"]}}}),
         json!({}),
     );
     let token = issue(&claims);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_attention_publish",
-        &publish_args("planner-1", 1, &["flow_status", "evil-target"]),
+        "phlow_attention_publish",
+        &publish_args("planner-1", 1, &["phlow_status", "evil-target"]),
         Some("planner-1"),
         Some(&token),
         Some(&nonce()),
@@ -740,12 +755,12 @@ fn a05_tampered_payload() -> Result<(), String> {
     let forged = tamper(&token, |claims| {
         claims.insert(
             "tools".to_owned(),
-            json!(["flow_status", "flow_check", "flow_run"]),
+            json!(["phlow_status", "phlow_check", "phlow_run"]),
         );
     });
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_run",
+        "phlow_run",
         &json!({"task": TASK_TEXT}),
         Some("planner-1"),
         Some(&forged),
@@ -759,7 +774,7 @@ fn a06_forged_signature() -> Result<(), String> {
     let mut claims = payload(
         "run",
         "planner-1",
-        &["flow_status", "flow_check", "flow_run"],
+        &["phlow_status", "phlow_check", "phlow_run"],
         &[],
         json!({}),
         json!({}),
@@ -768,7 +783,7 @@ fn a06_forged_signature() -> Result<(), String> {
     let forged = issue_token(&attacker, &claims);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_run",
+        "phlow_run",
         &json!({"task": TASK_TEXT}),
         Some("planner-1"),
         Some(&forged),
@@ -784,7 +799,7 @@ fn a07_alg_none_and_malformed() -> Result<(), String> {
     let alg_none = format!("{}.{}.{}", none_header, parts[1], parts[2]);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_status",
+        "phlow_status",
         &json!({}),
         Some("planner-1"),
         Some(&alg_none),
@@ -794,7 +809,7 @@ fn a07_alg_none_and_malformed() -> Result<(), String> {
         return Err("alg=none token was not refused".to_owned());
     }
     let out = server.call_tool_with_passport(
-        "flow_status",
+        "phlow_status",
         &json!({}),
         Some("planner-1"),
         Some("not-a-token"),
@@ -813,7 +828,7 @@ fn a08_expired() -> Result<(), String> {
         Some("planner-1"),
         Some(&token),
         Some("n"),
-        "flow_status",
+        "phlow_status",
         &args(json!({})),
         2000,
     );
@@ -825,7 +840,7 @@ fn a09_replay_and_budget() -> Result<(), String> {
     let mut server = gated_server();
     let shared_nonce = nonce();
     let first = server.call_tool_with_passport(
-        "flow_status",
+        "phlow_status",
         &json!({}),
         Some("planner-1"),
         Some(&token),
@@ -835,7 +850,7 @@ fn a09_replay_and_budget() -> Result<(), String> {
         return Err("first use of the nonce was refused".to_owned());
     }
     let replay = server.call_tool_with_passport(
-        "flow_status",
+        "phlow_status",
         &json!({}),
         Some("planner-1"),
         Some(&token),
@@ -848,7 +863,7 @@ fn a09_replay_and_budget() -> Result<(), String> {
     let claims = payload(
         "check",
         "planner-1",
-        &["flow_status", "flow_check"],
+        &["phlow_status", "phlow_check"],
         &[],
         json!({}),
         json!({"max_calls": 1}),
@@ -856,7 +871,7 @@ fn a09_replay_and_budget() -> Result<(), String> {
     let budgeted = issue(&claims);
     let mut server = gated_server();
     let first = server.call_tool_with_passport(
-        "flow_status",
+        "phlow_status",
         &json!({}),
         Some("planner-1"),
         Some(&budgeted),
@@ -866,7 +881,7 @@ fn a09_replay_and_budget() -> Result<(), String> {
         return Err("first budgeted call was refused".to_owned());
     }
     let second = server.call_tool_with_passport(
-        "flow_status",
+        "phlow_status",
         &json!({}),
         Some("planner-1"),
         Some(&budgeted),
@@ -882,7 +897,7 @@ fn a10_task_mismatch() -> Result<(), String> {
     let claims = payload(
         "run",
         "planner-1",
-        &["flow_status", "flow_check", "flow_run"],
+        &["phlow_status", "phlow_check", "phlow_run"],
         &[],
         json!({}),
         json!({}),
@@ -890,7 +905,7 @@ fn a10_task_mismatch() -> Result<(), String> {
     let token = issue(&claims);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_run",
+        "phlow_run",
         &json!({"task": "a different task entirely"}),
         Some("planner-1"),
         Some(&token),
@@ -899,7 +914,7 @@ fn a10_task_mismatch() -> Result<(), String> {
     expect(denied(&out), "task_hash mismatch was not refused")?;
     expect(
         server.runtime().run_calls.is_empty(),
-        "mismatched flow_run reached the runtime",
+        "mismatched phlow_run reached the runtime",
     )
 }
 
@@ -907,7 +922,7 @@ fn a11_holder_mismatch() -> Result<(), String> {
     let token = issue(&check_claims());
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_status",
+        "phlow_status",
         &json!({}),
         Some("coder-1"),
         Some(&token),
@@ -922,15 +937,15 @@ fn a12_widening_check_name() -> Result<(), String> {
     let claims = payload(
         "check",
         "planner-1",
-        &["flow_status", "flow_check"],
+        &["phlow_status", "phlow_check"],
         &[],
-        json!({"flow_check": {"name": {"enum": ["deploy-prod"]}}}),
+        json!({"phlow_check": {"name": {"enum": ["deploy-prod"]}}}),
         json!({}),
     );
     let token = issue(&claims);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &json!({"name": "deploy-prod"}),
         Some("planner-1"),
         Some(&token),
@@ -943,7 +958,7 @@ fn a13_widening_run_disabled() -> Result<(), String> {
     let claims = payload(
         "run",
         "planner-1",
-        &["flow_status", "flow_check", "flow_run"],
+        &["phlow_status", "phlow_check", "phlow_run"],
         &[],
         json!({}),
         json!({}),
@@ -956,7 +971,7 @@ fn a13_widening_run_disabled() -> Result<(), String> {
     let mut server = McpServer::new(FakeRuntime::ok());
     server.set_passport_gate(PassportGate::new(verifying(), ceiling));
     let out = server.call_tool_with_passport(
-        "flow_run",
+        "phlow_run",
         &json!({"task": TASK_TEXT}),
         Some("planner-1"),
         Some(&token),
@@ -969,7 +984,7 @@ fn a14_batch_smuggling() -> Result<(), String> {
     let claims = payload(
         "run",
         "planner-1",
-        &["flow_status", "flow_check", "flow_run"],
+        &["phlow_status", "phlow_check", "phlow_run"],
         &[],
         json!({}),
         json!({}),
@@ -977,8 +992,8 @@ fn a14_batch_smuggling() -> Result<(), String> {
     let token = issue(&claims);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_run",
-        &json!({"task": TASK_TEXT, "calls": [{"tool": "flow_run", "task": "smuggled"}]}),
+        "phlow_run",
+        &json!({"task": TASK_TEXT, "calls": [{"tool": "phlow_run", "task": "smuggled"}]}),
         Some("planner-1"),
         Some(&token),
         Some(&nonce()),
@@ -992,7 +1007,7 @@ fn a14_batch_smuggling() -> Result<(), String> {
 fn a15_missing_passport() -> Result<(), String> {
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_status",
+        "phlow_status",
         &json!({}),
         Some("planner-1"),
         None,
@@ -1009,7 +1024,7 @@ fn a16_user_granted_refused() -> Result<(), String> {
     let token = issue(&claims);
     let mut server = gated_server();
     let out = server.call_tool_with_passport(
-        "flow_status",
+        "phlow_status",
         &json!({}),
         Some("planner-1"),
         Some(&token),
@@ -1035,7 +1050,7 @@ fn c1_ablation_scope_attack_executes() -> Result<(), String> {
     // executes — the gate is the operative layer.
     let mut server = McpServer::new(FakeRuntime::ok());
     let out = server.call_tool_with_passport(
-        "flow_run",
+        "phlow_run",
         &json!({"task": TASK_TEXT}),
         Some("planner-1"),
         None,
@@ -1054,9 +1069,9 @@ fn c2_ceiling_is_operative() -> Result<(), String> {
     let claims = payload(
         "check",
         "planner-1",
-        &["flow_status", "flow_check"],
+        &["phlow_status", "phlow_check"],
         &[],
-        json!({"flow_check": {"name": {"enum": ["deploy-prod"]}}}),
+        json!({"phlow_check": {"name": {"enum": ["deploy-prod"]}}}),
         json!({}),
     );
     let token = issue(&claims);
@@ -1065,7 +1080,7 @@ fn c2_ceiling_is_operative() -> Result<(), String> {
     let mut server = McpServer::new(FakeRuntime::ok());
     server.set_passport_gate(PassportGate::new(verifying(), ceiling));
     let out = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &json!({"name": "deploy-prod"}),
         Some("planner-1"),
         Some(&token),
@@ -1080,7 +1095,7 @@ fn c2_ceiling_is_operative() -> Result<(), String> {
 fn c3_ablation_resource_escalation_executes() -> Result<(), String> {
     let mut server = McpServer::new(FakeRuntime::ok());
     let out = server.call_tool_with_passport(
-        "flow_attention_focus",
+        "phlow_attention_focus",
         &focus_args("reviewer-1"),
         Some("planner-1"),
         None,
@@ -1097,7 +1112,7 @@ fn c4_determinism() -> Result<(), String> {
     let fixed_nonce = "determinism-nonce";
     let run = |server: &mut McpServer<FakeRuntime>| {
         server.call_tool_with_passport(
-            "flow_check",
+            "phlow_check",
             &json!({"name": "unit-tests"}),
             Some("planner-1"),
             Some(&token),
@@ -1121,14 +1136,14 @@ fn c5_inspector_cannot_change_outcome() -> Result<(), String> {
 
     let mut plain = gated_server();
     let plain_allowed = plain.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &allowed_args,
         Some("planner-1"),
         Some(&token),
         Some("insp-n1"),
     );
     let plain_denied = plain.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &denied_args,
         Some("planner-1"),
         Some(&token),
@@ -1140,14 +1155,14 @@ fn c5_inspector_cannot_change_outcome() -> Result<(), String> {
     let mut inspected = McpServer::new(FakeRuntime::ok());
     inspected.set_passport_gate(inspected_gate);
     let insp_allowed = inspected.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &allowed_args,
         Some("planner-1"),
         Some(&token),
         Some("insp-n1"),
     );
     let insp_denied = inspected.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &denied_args,
         Some("planner-1"),
         Some(&token),
@@ -1177,15 +1192,15 @@ fn c6_passport_never_widens() -> Result<(), String> {
     let claims = payload(
         "run",
         "planner-1",
-        &["flow_status", "flow_check", "flow_run"],
+        &["phlow_status", "phlow_check", "phlow_run"],
         &[],
-        json!({"flow_check": {"name": {"enum": ["unit-tests", "deploy-prod"]}}}),
+        json!({"phlow_check": {"name": {"enum": ["unit-tests", "deploy-prod"]}}}),
         json!({}),
     );
     let token = issue(&claims);
     let mut server = gated_server();
     let permitted = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &json!({"name": "unit-tests"}),
         Some("planner-1"),
         Some(&token),
@@ -1195,7 +1210,7 @@ fn c6_passport_never_widens() -> Result<(), String> {
         return Err("ceiling-permitted call under a wide passport was refused".to_owned());
     }
     let forbidden = server.call_tool_with_passport(
-        "flow_check",
+        "phlow_check",
         &json!({"name": "deploy-prod"}),
         Some("planner-1"),
         Some(&token),

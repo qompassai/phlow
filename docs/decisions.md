@@ -41,3 +41,46 @@ a migration fallback: `$XDG_CONFIG_HOME/flow/config.toml` is used when the
 protected. Selecting the legacy XDG path emits a deprecation warning naming
 both locations. When both locations exist, the `phlow/` one wins. This keeps
 the rename promise ("everywhere product-facing") without a flag day.
+
+## 2026-12-19 — Tool wire names renamed `flow_*` -> `phlow_*`
+
+Owner direction (2026-12-19): "ensure phlow's tools are all phlow
+unless they are idiomatic rust that requires flow_run." The
+standing note that the `flow_*` wire names were kept is superseded.
+
+Evidence on `flow_run` (the singled-out case): the name is a plain
+string constant (`TASK_CAPABLE_TOOL` in phlow-mcp's tasks module);
+dispatch is string matching in the server; no trait, public Rust
+API convention, serde contract, or external consumer binds the
+literal name. The same held for all eight tools (`flow_run`,
+`flow_status`, `flow_check`, `flow_attention_alignment`,
+`flow_attention_decide`, `flow_attention_focus`,
+`flow_attention_publish`, `flow_attention_lease`), so all eight
+renamed, together with the runtime-internal `flow_check` tool in
+phlow-runtime and both `system_prompt.md` copies (which must stay
+byte-identical). No aliases are served for the old names: every
+live consumer is in-estate (the Diver editor config's phlow
+client) and was updated in the same act; the changelog and the
+server instructions carry the compatibility note.
+
+Not renamed, deliberately:
+
+- **The legacy Python tree** (`flow/mcp.py`, `flow/runtime.py`,
+  the root `tests/`): frozen as history by the 2026-09-28
+  decision; it is not a live surface.
+- **Historical records**: `.ai/memory/**`, the gauntlet task
+  docs, `docs/LANE_STATUS.md`, earlier entries in this file and
+  in CHANGELOG.md keep the names as written at the time.
+- **`flow_rnu`** in the trajectory battery: a deliberate
+  corruption string used to prove refusal of unknown tool names;
+  it is not a tool name.
+
+One artefact could not rename: the Python prototype's ES256-signed
+passport token pinned as a fixture in phlow-mcp's passport battery
+(its payload scopes `flow_check`/`flow_status`). A signed payload
+cannot be edited, and the issuer is the frozen Python prototype,
+so the token keeps the old names permanently. The battery's
+dispatch case (v09) now pins the rename boundary instead: a
+passport scoped to a retired name is refused for the renamed
+tool, failing closed; v08 still verifies the token's signature
+and claims as the cross-implementation control.

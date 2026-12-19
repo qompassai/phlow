@@ -43,7 +43,7 @@ mod tests {
 
     /// The Python tool's denial JSON, captured by driving the real
     /// Python `make_shell_tool` on 2026-09-26.
-    const PYTHON_DENIED: &str = r#"{"status": "error", "error": "Arbitrary commands and cwd overrides are disabled. Configure exact named check argv and use flow_check."}"#;
+    const PYTHON_DENIED: &str = r#"{"status": "error", "error": "Arbitrary commands and cwd overrides are disabled. Configure exact named check argv and use phlow_check."}"#;
 
     #[test]
     fn denial_matches_python_byte_for_byte() {

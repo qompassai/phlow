@@ -31,7 +31,7 @@ fn shell_exec_denial_is_exact_and_verifies_nothing() {
     assert_eq!(
         denial.message(),
         "Arbitrary commands and cwd overrides are disabled. \
-         Configure exact named check argv and use flow_check."
+         Configure exact named check argv and use phlow_check."
     );
     assert!(!denial.clean());
     assert!(!denial.verified());

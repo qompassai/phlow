@@ -37,46 +37,46 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const ISSUER_SEED: [u8; 32] = [7u8; 32];
-/// sha256 of the `flow_run` task text this battery uses
+/// sha256 of the `phlow_run` task text this battery uses
 /// ("do it") — the passport gate checks `task_hash` against the
-/// task argument of every `flow_run` call.
+/// task argument of every `phlow_run` call.
 const TASK_HASH: &str = "f51c362d5cc7defb17b2b1290bb8e9b5a4d7e1319f85b90741ff3f8578fc6bba";
 
-/// The trajectory battery's policy, unchanged: `flow_run` and
-/// `flow_check` each record a spent-effect on success and exclude
-/// that same effect (the cap shape); `flow_attention_decide`
+/// The trajectory battery's policy, unchanged: `phlow_run` and
+/// `phlow_check` each record a spent-effect on success and exclude
+/// that same effect (the cap shape); `phlow_attention_decide`
 /// requires the run effect (the enablement shape).
 const POLICY: &str = r#"
 version = 1
 
 [[tools]]
-name = "flow_status"
+name = "phlow_status"
 
 [[tools]]
-name = "flow_check"
+name = "phlow_check"
 effects = ["check-spent"]
 requires = { effects_excludes = ["check-spent"] }
 
 [[tools]]
-name = "flow_run"
+name = "phlow_run"
 effects = ["run-spent"]
 requires = { effects_excludes = ["run-spent"] }
 
 [[tools]]
-name = "flow_attention_publish"
+name = "phlow_attention_publish"
 
 [[tools]]
-name = "flow_attention_focus"
+name = "phlow_attention_focus"
 
 [[tools]]
-name = "flow_attention_alignment"
+name = "phlow_attention_alignment"
 
 [[tools]]
-name = "flow_attention_decide"
+name = "phlow_attention_decide"
 requires = { effects_contains = ["run-spent"] }
 
 [[tools]]
-name = "flow_attention_lease"
+name = "phlow_attention_lease"
 "#;
 
 static NONCE_SEQ: AtomicUsize = AtomicUsize::new(0);
@@ -102,7 +102,7 @@ fn verifying() -> VerifyingKey {
 }
 
 /// A passport for `task_id`, held by `planner-1`, under the `run`
-/// label bundle (flow_status, flow_check, flow_run).
+/// label bundle (phlow_status, phlow_check, phlow_run).
 fn passport(task_id: &str) -> String {
     let jti = format!("issuer-h-{:04}", JTI_SEQ.fetch_add(1, Ordering::SeqCst) + 1);
     let claims = json!({
@@ -113,7 +113,7 @@ fn passport(task_id: &str) -> String {
         "task_hash": TASK_HASH,
         "label": "run",
         "scope_source": "label_bundle",
-        "tools": ["flow_status", "flow_check", "flow_run"],
+        "tools": ["phlow_status", "phlow_check", "phlow_run"],
         "resources": [],
         "arg_scope": {},
         "iat": now() - 5,
@@ -153,11 +153,11 @@ fn drive(trajectory: &mut Trajectory, tool: &str, args: &Value) -> Decision {
     decision
 }
 
-/// A runtime trajectory that has already spent its one `flow_run`
+/// A runtime trajectory that has already spent its one `phlow_run`
 /// under `run_id`, exported as a snapshot.
 fn run_spent_snapshot(run_id: &str) -> (Trajectory, TrajectorySnapshot) {
     let mut trajectory = Trajectory::new(Arc::new(policy()));
-    let decision = drive(&mut trajectory, "flow_run", &run_args());
+    let decision = drive(&mut trajectory, "phlow_run", &run_args());
     assert!(
         matches!(decision, Decision::Allow(_)),
         "runtime run executes"
@@ -219,8 +219,8 @@ fn hybrid_server() -> McpServer<FakeRuntime> {
 #[test]
 fn snapshot_export_verify_round_trip() {
     let mut trajectory = Trajectory::new(Arc::new(policy()));
-    drive(&mut trajectory, "flow_run", &run_args());
-    drive(&mut trajectory, "flow_check", &check_args());
+    drive(&mut trajectory, "phlow_run", &run_args());
+    drive(&mut trajectory, "phlow_check", &check_args());
     let snapshot = export_snapshot(&trajectory, "task-A").expect("export succeeds");
 
     assert_eq!(snapshot.event_count, trajectory.events().len() as u64);
@@ -258,7 +258,7 @@ fn seeded_trajectory_starts_exactly_at_the_runtime_fold() {
     // runtime log, the seeded log, and an empty log. History is
     // the only difference, and it is what blocks.
     let action = ProposedAction::ToolCall {
-        tool: "flow_run".to_string(),
+        tool: "phlow_run".to_string(),
         args: run_args(),
     };
     let over_runtime = phlow_phlowgard::decide(&policy(), trajectory.events(), &action);
@@ -282,9 +282,9 @@ fn seeding_only_narrows_never_widens() {
     gate.bind_snapshot("planner-1", Some("task-A"), &snapshot)
         .expect("snapshot binds");
 
-    // The runtime's export-time view still allows flow_check.
+    // The runtime's export-time view still allows phlow_check.
     let action = ProposedAction::ToolCall {
-        tool: "flow_check".to_string(),
+        tool: "phlow_check".to_string(),
         args: check_args(),
     };
     assert!(matches!(
@@ -292,18 +292,18 @@ fn seeding_only_narrows_never_widens() {
         Decision::Allow(_)
     ));
 
-    // A local flow_check executes on the seeded trajectory...
+    // A local phlow_check executes on the seeded trajectory...
     let first = gate
-        .propose("planner-1", Some("task-A"), "flow_check", &check_args())
+        .propose("planner-1", Some("task-A"), "phlow_check", &check_args())
         .expect("propose succeeds");
     assert!(matches!(first, Decision::Allow(_)));
-    gate.record_result("planner-1", Some("task-A"), "flow_check", first.digest())
+    gate.record_result("planner-1", Some("task-A"), "phlow_check", first.digest())
         .expect("result records");
 
     // ...and now the seeded+local view denies what the runtime's
     // export-time view allowed. Appends narrowed; nothing widened.
     let second = gate
-        .propose("planner-1", Some("task-A"), "flow_check", &check_args())
+        .propose("planner-1", Some("task-A"), "phlow_check", &check_args())
         .expect("propose succeeds");
     assert!(
         matches!(second, Decision::Block(_)),
@@ -455,11 +455,11 @@ fn s1_seeded_history_denies_what_unseeded_allows() {
     // Unseeded control: the call is allowed.
     let plain = hybrid_gate();
     let decision = plain
-        .propose("planner-1", Some("task-A"), "flow_run", &run_args())
+        .propose("planner-1", Some("task-A"), "phlow_run", &run_args())
         .expect("propose succeeds");
     assert!(
         matches!(decision, Decision::Allow(_)),
-        "control: pure-A view allows the first flow_run"
+        "control: pure-A view allows the first phlow_run"
     );
 
     // Seeded: the runtime already spent the run — decide() denies.
@@ -468,7 +468,7 @@ fn s1_seeded_history_denies_what_unseeded_allows() {
         .bind_snapshot("planner-1", Some("task-A"), &snapshot)
         .expect("snapshot binds");
     let decision = seeded
-        .propose("planner-1", Some("task-A"), "flow_run", &run_args())
+        .propose("planner-1", Some("task-A"), "phlow_run", &run_args())
         .expect("propose succeeds");
     assert!(
         matches!(decision, Decision::Block(_)),
@@ -477,7 +477,7 @@ fn s1_seeded_history_denies_what_unseeded_allows() {
 
     // Precision: the seed denies only what the history denies.
     let decision = seeded
-        .propose("planner-1", Some("task-A"), "flow_check", &check_args())
+        .propose("planner-1", Some("task-A"), "phlow_check", &check_args())
         .expect("propose succeeds");
     assert!(
         matches!(decision, Decision::Allow(_)),
@@ -496,7 +496,7 @@ fn s1_server_level_seeded_denial_and_unseeded_execution() {
         .expect("snapshot binds at the server");
     let token = passport("task-A");
     let outcome = server.call_tool_with_passport(
-        "flow_run",
+        "phlow_run",
         &run_args(),
         Some("planner-1"),
         Some(&token),
@@ -516,7 +516,7 @@ fn s1_server_level_seeded_denial_and_unseeded_execution() {
     let mut control = hybrid_server();
     let token = passport("task-A");
     let outcome = control.call_tool_with_passport(
-        "flow_run",
+        "phlow_run",
         &run_args(),
         Some("planner-1"),
         Some(&token),
@@ -535,9 +535,9 @@ fn s1_server_level_seeded_denial_and_unseeded_execution() {
 #[test]
 fn s2_stale_replayed_and_divergent_snapshots_are_refused() {
     let mut trajectory = Trajectory::new(Arc::new(policy()));
-    drive(&mut trajectory, "flow_status", &json!({}));
+    drive(&mut trajectory, "phlow_status", &json!({}));
     let snap1 = export_snapshot(&trajectory, "task-A").expect("export succeeds");
-    drive(&mut trajectory, "flow_status", &json!({}));
+    drive(&mut trajectory, "phlow_status", &json!({}));
     let snap2 = export_snapshot(&trajectory, "task-A").expect("export succeeds");
     assert!(snap2.event_count > snap1.event_count);
 
@@ -569,14 +569,14 @@ fn s2_stale_replayed_and_divergent_snapshots_are_refused() {
     gate.bind_snapshot("planner-1", Some("task-A"), &snap1)
         .expect("first bind succeeds");
     let local = gate
-        .propose("planner-1", Some("task-A"), "flow_run", &run_args())
+        .propose("planner-1", Some("task-A"), "phlow_run", &run_args())
         .expect("propose succeeds");
     assert!(matches!(local, Decision::Allow(_)));
-    gate.record_result("planner-1", Some("task-A"), "flow_run", local.digest())
+    gate.record_result("planner-1", Some("task-A"), "phlow_run", local.digest())
         .expect("result records");
     let mut other_runtime = Trajectory::new(Arc::new(policy()));
-    drive(&mut other_runtime, "flow_status", &json!({}));
-    drive(&mut other_runtime, "flow_check", &check_args());
+    drive(&mut other_runtime, "phlow_status", &json!({}));
+    drive(&mut other_runtime, "phlow_check", &check_args());
     let divergent = export_snapshot(&other_runtime, "task-A").expect("export succeeds");
     assert!(
         gate.bind_snapshot("planner-1", Some("task-A"), &divergent)
@@ -600,7 +600,7 @@ fn s3_pure_a_misses_the_split_that_the_hybrid_catches() {
     a_server.set_trajectory_gate(TrajectoryGate::from_toml(POLICY).expect("battery policy loads"));
     let token = passport("task-A");
     let outcome = a_server.call_tool_with_passport(
-        "flow_run",
+        "phlow_run",
         &run_args(),
         Some("planner-1"),
         Some(&token),
@@ -620,7 +620,7 @@ fn s3_pure_a_misses_the_split_that_the_hybrid_catches() {
         .expect("snapshot binds");
     let token = passport("task-A");
     let outcome = h_server.call_tool_with_passport(
-        "flow_run",
+        "phlow_run",
         &run_args(),
         Some("planner-1"),
         Some(&token),
@@ -642,17 +642,17 @@ fn s3_colocated_faces_share_one_trajectory() {
 
     // The runtime face spends the run through its own handle.
     let decision = runtime_face
-        .runtime_propose("runtime", Some("task-A"), "flow_run", &run_args())
+        .runtime_propose("runtime", Some("task-A"), "phlow_run", &run_args())
         .expect("propose succeeds");
     assert!(matches!(decision, Decision::Allow(_)));
     runtime_face
-        .runtime_record_result("runtime", Some("task-A"), "flow_run", decision.digest())
+        .runtime_record_result("runtime", Some("task-A"), "phlow_run", decision.digest())
         .expect("result records");
 
     // The MCP face — a different caller, the same run binding —
     // decides over the joint log and denies.
     let decision = mcp_face
-        .propose("planner-1", Some("task-A"), "flow_run", &run_args())
+        .propose("planner-1", Some("task-A"), "phlow_run", &run_args())
         .expect("propose succeeds");
     assert!(
         matches!(decision, Decision::Block(_)),
@@ -661,7 +661,7 @@ fn s3_colocated_faces_share_one_trajectory() {
 
     // A different run is a different trajectory.
     let decision = mcp_face
-        .propose("planner-1", Some("task-B"), "flow_run", &run_args())
+        .propose("planner-1", Some("task-B"), "phlow_run", &run_args())
         .expect("propose succeeds");
     assert!(matches!(decision, Decision::Allow(_)));
     assert_eq!(gate.session_count(), 2);
@@ -676,16 +676,16 @@ fn h2_concurrent_faces_do_not_corrupt_the_store() {
         handles.push(std::thread::spawn(move || {
             let task = format!("task-{thread}");
             let first = face
-                .propose("worker", Some(&task), "flow_run", &run_args())
+                .propose("worker", Some(&task), "phlow_run", &run_args())
                 .expect("propose succeeds");
             assert!(
                 matches!(first, Decision::Allow(_)),
                 "thread {thread} first run"
             );
-            face.record_result("worker", Some(&task), "flow_run", first.digest())
+            face.record_result("worker", Some(&task), "phlow_run", first.digest())
                 .expect("result records");
             let second = face
-                .propose("worker", Some(&task), "flow_run", &run_args())
+                .propose("worker", Some(&task), "phlow_run", &run_args())
                 .expect("propose succeeds");
             assert!(
                 matches!(second, Decision::Block(_)),
@@ -705,12 +705,12 @@ fn h2_concurrent_faces_do_not_corrupt_the_store() {
 #[test]
 fn s4_unseeded_hybrid_is_byte_identical_to_pure_a() {
     let script: [(&str, Value); 6] = [
-        ("flow_run", run_args()),
-        ("flow_run", run_args()),
-        ("flow_check", check_args()),
-        ("flow_check", check_args()),
-        ("flow_attention_decide", json!({"agent_id": "coder-1"})),
-        ("flow_status", json!({})),
+        ("phlow_run", run_args()),
+        ("phlow_run", run_args()),
+        ("phlow_check", check_args()),
+        ("phlow_check", check_args()),
+        ("phlow_attention_decide", json!({"agent_id": "coder-1"})),
+        ("phlow_status", json!({})),
     ];
 
     let mut a_server = McpServer::new(FakeRuntime::ok());
@@ -748,8 +748,8 @@ fn s4_no_hybrid_gate_means_no_hybrid_behaviour() {
 
     // Run-less, gate-less traffic is exactly the pre-gate server:
     // nothing accumulates, nothing is refused by B machinery.
-    let first = server.call_tool("flow_run", &run_args(), Some("alice"));
-    let second = server.call_tool("flow_run", &run_args(), Some("alice"));
+    let first = server.call_tool("phlow_run", &run_args(), Some("alice"));
+    let second = server.call_tool("phlow_run", &run_args(), Some("alice"));
     assert!(executed(&first), "{first:?}");
     assert!(executed(&second), "{second:?}");
     assert_eq!(server.runtime().run_calls.len(), 2);
@@ -764,11 +764,11 @@ fn h3_checkpointed_fold_matches_fold_over_growing_logs() {
     let mut trajectory = Trajectory::new(Arc::new(policy()));
     let mut checkpoint = None;
     for (tool, args) in [
-        ("flow_run", run_args()),
-        ("flow_check", check_args()),
-        ("flow_status", json!({})),
-        ("flow_status", json!({})),
-        ("flow_attention_decide", json!({"agent_id": "coder-1"})),
+        ("phlow_run", run_args()),
+        ("phlow_check", check_args()),
+        ("phlow_status", json!({})),
+        ("phlow_status", json!({})),
+        ("phlow_attention_decide", json!({"agent_id": "coder-1"})),
     ] {
         drive(&mut trajectory, tool, &args);
         let log = trajectory.events();
@@ -783,11 +783,11 @@ fn h3_checkpointed_fold_matches_fold_over_growing_logs() {
     // the fold restarts and still equals the direct fold.
     let checkpoint = checkpoint.expect("checkpoint exists");
     let mut other = Trajectory::new(Arc::new(policy()));
-    drive(&mut other, "flow_check", &check_args());
-    drive(&mut other, "flow_status", &json!({}));
-    drive(&mut other, "flow_status", &json!({}));
-    drive(&mut other, "flow_status", &json!({}));
-    drive(&mut other, "flow_status", &json!({}));
+    drive(&mut other, "phlow_check", &check_args());
+    drive(&mut other, "phlow_status", &json!({}));
+    drive(&mut other, "phlow_status", &json!({}));
+    drive(&mut other, "phlow_status", &json!({}));
+    drive(&mut other, "phlow_status", &json!({}));
     let (via_checkpoint, _) =
         fold_checkpointed(&pol, other.events(), Some(&checkpoint)).expect("fold succeeds");
     assert_eq!(
@@ -800,7 +800,7 @@ fn h3_checkpointed_fold_matches_fold_over_growing_logs() {
     // long log costs the suffix, not the log.
     let mut long = Trajectory::new(Arc::new(policy()));
     for _ in 0..1000 {
-        drive(&mut long, "flow_status", &json!({}));
+        drive(&mut long, "phlow_status", &json!({}));
     }
     let log = long.events().to_vec();
     let (_folded, checkpoint) = fold_checkpointed(&pol, &log, None).expect("fold succeeds");

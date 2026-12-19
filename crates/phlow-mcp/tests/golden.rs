@@ -154,7 +154,7 @@ fn golden_dispatch_refusals_keep_codes_and_messages() {
         other => panic!("pair 15: expected a refusal, got {other:?}"),
     }
     // Pair 16: missing required argument, Python-list message.
-    match server.call_tool("flow_run", &serde_json::json!({}), Some("golden")) {
+    match server.call_tool("phlow_run", &serde_json::json!({}), Some("golden")) {
         CallOutcome::Refusal { code, message } => {
             assert_eq!(code, -32602);
             assert_eq!(
@@ -166,7 +166,7 @@ fn golden_dispatch_refusals_keep_codes_and_messages() {
     }
     // Pair 17: unknown argument, Python-list message.
     match server.call_tool(
-        "flow_status",
+        "phlow_status",
         &serde_json::json!({"bogus": 1}),
         Some("golden"),
     ) {
@@ -275,7 +275,7 @@ fn runtime_failure_result_is_flagged_with_its_text() {
         runtime
     });
     let outcome = server.call_tool(
-        "flow_run",
+        "phlow_run",
         &serde_json::json!({"task": "x"}),
         Some("golden"),
     );

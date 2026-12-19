@@ -6,7 +6,7 @@
 //! <expires_epoch>` lines in the file bloch's `--leases` names —
 //! "the attention board export"). Bloch verifies leases; it does
 //! not issue them (its SPEC §9.2 names the board — MATE — as the
-//! issuer). This module is that issuer: the `flow_attention_lease`
+//! issuer). This module is that issuer: the `phlow_attention_lease`
 //! tool mints one lease for the caller's own authenticated
 //! identity, bound to the repo's fencing generation read live
 //! from bloch's `tracker_state` at issuance time, with an
@@ -263,7 +263,7 @@ fn render_export(existing: &str, new_line: &str, repo: &str, holder: &str, now: 
     let mut out = String::new();
     if existing.trim().is_empty() {
         out.push_str(
-            "# bloch attention-lease export — written by phlow's flow_attention_lease.\n\
+            "# bloch attention-lease export — written by phlow's phlow_attention_lease.\n\
              # One lease per line: lease <repo> <holder> <generation> <expires_epoch>.\n\
              # Expired lines are pruned at each issuance; revoke by removing the line.\n",
         );
@@ -292,7 +292,7 @@ mod tests {
     #[test]
     fn render_export_replaces_same_holder_and_prunes_expired() {
         let existing = "\
-# bloch attention-lease export — written by phlow's flow_attention_lease.
+# bloch attention-lease export — written by phlow's phlow_attention_lease.
 lease repo_a worker-9 3 100
 lease repo_a worker-9 3 999999
 lease repo_a other 3 999999
@@ -312,7 +312,7 @@ clearance pax all
         assert_eq!(
             rendered,
             "\
-# bloch attention-lease export — written by phlow's flow_attention_lease.
+# bloch attention-lease export — written by phlow's phlow_attention_lease.
 lease repo_a other 3 999999
 lease repo_b worker-9 1 999999
 clearance pax all

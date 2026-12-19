@@ -44,9 +44,9 @@ Minimal session:
 
 | Tool | Does |
 |---|---|
-| `flow_run` | Run one task; the result is the report object |
-| `flow_status` | Local capabilities; no model call |
-| `flow_check` | Run configured named checks (`name` argument optional) |
+| `phlow_run` | Run one task; the result is the report object |
+| `phlow_status` | Local capabilities; no model call |
+| `phlow_check` | Run configured named checks (`name` argument optional) |
 
 `run`/`status`/`check` never fail as Rust operations — failure is encoded
 *in the report value* (`status` ≠ `"ok"`), exactly like the Python

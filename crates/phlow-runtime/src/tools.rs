@@ -71,7 +71,7 @@ pub fn file_schemas() -> Vec<Value> {
             &["path", "content"],
         ),
         schema(
-            "flow_check",
+            "phlow_check",
             "Run only operator-configured named checks",
             &[("name", "string")],
             &[],
@@ -82,7 +82,7 @@ pub fn file_schemas() -> Vec<Value> {
 /// The tool schemas visible to `role`, mirroring `Runtime.schemas`.
 ///
 /// The planner and reviewer are read-only; only the coder sees
-/// `file_write`/`flow_check`, and only when trusted. Editor tools come from
+/// `file_write`/`phlow_check`, and only when trusted. Editor tools come from
 /// the bridge; `editor_debug`'s `action` enum is narrowed to `status` for
 /// every role, mirroring `runtime.py`'s `schemas()` (validation runs before
 /// the dispatch gate, so the gate's four actions are unreachable through
@@ -95,7 +95,7 @@ pub fn schemas_for_role(role: &str, trusted: bool, editor_schemas: &[Value]) -> 
             role == "coder" && trusted
                 || !matches!(
                     item["function"]["name"].as_str(),
-                    Some("file_write" | "flow_check")
+                    Some("file_write" | "phlow_check")
                 )
         })
         .collect();
@@ -186,13 +186,13 @@ mod tests {
         let coder = names(&schemas_for_role("coder", false, &editor));
         assert!(coder.contains(&"file_read".to_owned()));
         assert!(!coder.contains(&"file_write".to_owned()));
-        assert!(!coder.contains(&"flow_check".to_owned()));
+        assert!(!coder.contains(&"phlow_check".to_owned()));
         assert!(coder.contains(&"editor_debug".to_owned()));
         assert!(!coder.contains(&"editor_lint".to_owned()));
         // Trusted coder: everything, including mutating editor tools.
         let trusted = names(&schemas_for_role("coder", true, &editor));
         assert!(trusted.contains(&"file_write".to_owned()));
-        assert!(trusted.contains(&"flow_check".to_owned()));
+        assert!(trusted.contains(&"phlow_check".to_owned()));
         assert!(trusted.contains(&"editor_lint".to_owned()));
         // Planner/reviewer: read-only even when trusted.
         for role in ["planner", "reviewer"] {

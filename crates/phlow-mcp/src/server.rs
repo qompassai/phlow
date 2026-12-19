@@ -103,7 +103,7 @@ impl CallOutcome {
 
 /// The MCP server core: tool dispatch over a runtime plus the
 /// joint-attention coordination board behind the
-/// `flow_attention_*` tools.
+/// `phlow_attention_*` tools.
 ///
 /// The board is shareable with the runtime's dispatch gate via
 /// [`McpServer::set_attention_board`], so foci published through
@@ -152,7 +152,7 @@ pub struct McpServer<R: McpRuntime> {
     /// resolution. `None` = off: dispatch is byte-identical.
     triple: Option<(Arc<TripleRecorder>, String)>,
     /// The bloch lease export (the board as issuer, bloch SPEC
-    /// §9.2). `None` = no export configured: `flow_attention_lease`
+    /// §9.2). `None` = no export configured: `phlow_attention_lease`
     /// refuses, exactly as it did before the export existed. When
     /// set, issuance mints leases for the caller's own identity
     /// into the export file bloch's serve policy reads.
@@ -276,7 +276,7 @@ impl<R: McpRuntime> McpServer<R> {
     }
 
     /// Replace the attention board with a shared one, so the
-    /// runtime's dispatch gate and the `flow_attention_*` tools
+    /// runtime's dispatch gate and the `phlow_attention_*` tools
     /// see the same coordination state.
     pub fn set_attention_board(&mut self, board: Arc<Mutex<FocusBoard>>) {
         self.board = board;
@@ -288,13 +288,13 @@ impl<R: McpRuntime> McpServer<R> {
     }
 
     /// The live snapshot the MCP Apps board renders at read time:
-    /// the runtime's status report (the `flow_status` payload,
+    /// the runtime's status report (the `phlow_status` payload,
     /// which already carries the configured operator-approved
     /// checks and the last run's report) plus the joint-attention
     /// board's current foci, in sorted agent order.
     ///
     /// The render bound: this never runs a workflow and never
-    /// executes an operator check — `flow_check` stays an explicit
+    /// executes an operator check — `phlow_check` stays an explicit
     /// tool call, exactly as a resource read must not spawn work.
     pub fn workflow_board(&mut self) -> Value {
         let status = match self.runtime.status() {
@@ -633,7 +633,7 @@ impl<R: McpRuntime> McpServer<R> {
         (outcome, receipt)
     }
 
-    /// Dispatch one `flow_attention_*` tool against the shared
+    /// Dispatch one `phlow_attention_*` tool against the shared
     /// board. Every handler is fail-closed (see the module docs).
     fn execute_attention(
         &mut self,
@@ -643,7 +643,7 @@ impl<R: McpRuntime> McpServer<R> {
     ) -> Result<Value, String> {
         let caller =
             caller.ok_or_else(|| "attention tools require an identified client".to_owned())?;
-        if name == "flow_attention_lease" {
+        if name == "phlow_attention_lease" {
             // Issuance: the holder is the caller (identity from
             // the transport, never the payload — the board's
             // anti-spoofing law applied to the export).
@@ -666,7 +666,7 @@ impl<R: McpRuntime> McpServer<R> {
         }
         let mut board = self.board.lock().expect("attention board lock");
         match name {
-            "flow_attention_publish" => {
+            "phlow_attention_publish" => {
                 let raw = args
                     .get("focus")
                     .ok_or_else(|| "focus argument is required".to_owned())?;
@@ -685,7 +685,7 @@ impl<R: McpRuntime> McpServer<R> {
                         .unwrap_or(Value::Null),
                 }))
             }
-            "flow_attention_focus" => {
+            "phlow_attention_focus" => {
                 let agent_id = args
                     .get("agent_id")
                     .and_then(|value| value.as_str())
@@ -695,7 +695,7 @@ impl<R: McpRuntime> McpServer<R> {
                 });
                 Ok(serde_json::json!({"status": "ok", "focus": focus}))
             }
-            "flow_attention_alignment" => {
+            "phlow_attention_alignment" => {
                 let partner_id = args
                     .get("agent_id")
                     .and_then(|value| value.as_str())
@@ -710,7 +710,7 @@ impl<R: McpRuntime> McpServer<R> {
                         .expect("alignment serialization cannot fail"),
                 }))
             }
-            "flow_attention_decide" => {
+            "phlow_attention_decide" => {
                 let partner_id = args
                     .get("agent_id")
                     .and_then(|value| value.as_str())
@@ -737,7 +737,7 @@ impl<R: McpRuntime> McpServer<R> {
         args: &Map<String, Value>,
         caller: Option<&str>,
     ) -> CallOutcome {
-        if name.starts_with("flow_attention_") {
+        if name.starts_with("phlow_attention_") {
             // Attention tools are served from the coordination
             // board, not the runtime.
             return match self.execute_attention(name, args, caller) {
@@ -758,20 +758,20 @@ impl<R: McpRuntime> McpServer<R> {
         // shapes, but the explicit checks preserve the Python
         // error precedence.
         let outcome = match name {
-            "flow_run" => match args.get("task").and_then(|task| task.as_str()) {
+            "phlow_run" => match args.get("task").and_then(|task| task.as_str()) {
                 Some(task) => self.runtime.run(task),
                 None => {
                     return CallOutcome::refusal(INVALID_PARAMS, "Task must be a string");
                 }
             },
-            "flow_check" => {
+            "phlow_check" => {
                 let check_name = args.get("name").and_then(|name| name.as_str());
                 if args.get("name").is_some() && check_name.is_none() {
                     return CallOutcome::refusal(INVALID_PARAMS, "Check name must be a string");
                 }
                 self.runtime.check(check_name)
             }
-            "flow_status" => self.runtime.status(),
+            "phlow_status" => self.runtime.status(),
             _ => {
                 return CallOutcome::refusal(INVALID_PARAMS, "Unknown Phlow tool");
             }
@@ -895,7 +895,7 @@ mod tests {
     fn parity_a8_run_ok_result_is_not_error() {
         let mut server = server();
         let (result, is_error) =
-            result_of(server.call_tool("flow_run", &serde_json::json!({"task": "do it"}), None));
+            result_of(server.call_tool("phlow_run", &serde_json::json!({"task": "do it"}), None));
         assert_eq!(result["status"], "ok");
         assert!(!is_error);
         assert_eq!(server.runtime().run_calls, ["do it"]);
@@ -907,7 +907,7 @@ mod tests {
         fake.status_result = serde_json::json!({"status": "unavailable"});
         let mut server = McpServer::new(fake);
         let (_, is_error) =
-            result_of(server.call_tool("flow_status", &serde_json::json!({}), None));
+            result_of(server.call_tool("phlow_status", &serde_json::json!({}), None));
         assert!(is_error);
     }
 
@@ -917,7 +917,7 @@ mod tests {
         fake.fail_with = Some("boom".to_owned());
         let mut server = McpServer::new(fake);
         let (result, is_error) =
-            result_of(server.call_tool("flow_status", &serde_json::json!({}), None));
+            result_of(server.call_tool("phlow_status", &serde_json::json!({}), None));
         assert!(is_error);
         assert_eq!(result["status"], "error");
         assert_eq!(result["error"], "boom");
@@ -930,11 +930,11 @@ mod tests {
         // untouched.
         let mut server = server();
         let (result, _) =
-            result_of(server.call_tool("flow_check", &serde_json::json!({"name": "unit"}), None));
+            result_of(server.call_tool("phlow_check", &serde_json::json!({"name": "unit"}), None));
         assert_eq!(result["status"], "ok");
         assert_eq!(server.runtime().check_calls, [Some("unit".to_owned())]);
         let mut server2 = self::server();
-        let _ = result_of(server2.call_tool("flow_check", &serde_json::json!({}), None));
+        let _ = result_of(server2.call_tool("phlow_check", &serde_json::json!({}), None));
         assert_eq!(server2.runtime().check_calls, [None]);
     }
 
@@ -945,13 +945,13 @@ mod tests {
         let mut server = server();
         for (name, args) in [
             // missing required
-            ("flow_run", serde_json::json!({})),
+            ("phlow_run", serde_json::json!({})),
             // wrong type
-            ("flow_run", serde_json::json!({"task": 3})),
+            ("phlow_run", serde_json::json!({"task": 3})),
             // extra property against additionalProperties: false
-            ("flow_status", serde_json::json!({"bogus": 1})),
+            ("phlow_status", serde_json::json!({"bogus": 1})),
             // arguments not an object at all
-            ("flow_status", serde_json::json!([1, 2])),
+            ("phlow_status", serde_json::json!([1, 2])),
         ] {
             match server.call_tool(name, &args, None) {
                 CallOutcome::Refusal { code, .. } => {
@@ -980,7 +980,7 @@ mod tests {
     fn parity_b5_attention_requires_an_identity() {
         let mut server = server();
         let (result, is_error) = result_of(server.call_tool(
-            "flow_attention_publish",
+            "phlow_attention_publish",
             &serde_json::json!({"focus": focus("alice", 1, "h1", &["a"])}),
             None,
         ));
@@ -997,7 +997,7 @@ mod tests {
         // attention tool — a lease is never minted anonymously.
         let mut server = server();
         let (result, is_error) = result_of(server.call_tool(
-            "flow_attention_lease",
+            "phlow_attention_lease",
             &serde_json::json!({"repo": "repo_a"}),
             None,
         ));
@@ -1009,7 +1009,7 @@ mod tests {
         // Identified caller, but the operator configured no
         // export on this server: refused, nothing written.
         let (result, is_error) = result_of(server.call_tool(
-            "flow_attention_lease",
+            "phlow_attention_lease",
             &serde_json::json!({"repo": "repo_a"}),
             Some("alice"),
         ));
@@ -1024,7 +1024,7 @@ mod tests {
     fn parity_b5_publish_focus_decide_alignment_flow() {
         let mut server = server();
         let (result, is_error) = result_of(server.call_tool(
-            "flow_attention_publish",
+            "phlow_attention_publish",
             &serde_json::json!({"focus": focus("alice", 1, "h1", &["a", "b"])}),
             Some("alice"),
         ));
@@ -1033,14 +1033,14 @@ mod tests {
         assert_eq!(result["agent_id"], "alice");
 
         let (_result, is_error) = result_of(server.call_tool(
-            "flow_attention_publish",
+            "phlow_attention_publish",
             &serde_json::json!({"focus": focus("bob", 1, "h1", &["b", "c"])}),
             Some("bob"),
         ));
         assert!(!is_error);
 
         let (result, is_error) = result_of(server.call_tool(
-            "flow_attention_focus",
+            "phlow_attention_focus",
             &serde_json::json!({"agent_id": "bob"}),
             Some("alice"),
         ));
@@ -1048,7 +1048,7 @@ mod tests {
         assert_eq!(result["focus"]["agent_id"], "bob");
 
         let (result, is_error) = result_of(server.call_tool(
-            "flow_attention_alignment",
+            "phlow_attention_alignment",
             &serde_json::json!({"agent_id": "bob"}),
             Some("alice"),
         ));
@@ -1056,7 +1056,7 @@ mod tests {
         assert_eq!(result["status"], "ok");
 
         let (result, is_error) = result_of(server.call_tool(
-            "flow_attention_decide",
+            "phlow_attention_decide",
             &serde_json::json!({"agent_id": "bob"}),
             Some("alice"),
         ));
@@ -1071,7 +1071,7 @@ mod tests {
         // caller; the board refuses the mismatch (anti-spoof).
         let mut server = server();
         let (result, is_error) = result_of(server.call_tool(
-            "flow_attention_publish",
+            "phlow_attention_publish",
             &serde_json::json!({"focus": focus("mallory", 1, "h1", &["a"])}),
             Some("alice"),
         ));
@@ -1084,10 +1084,10 @@ mod tests {
         let mut server = server();
         let args = serde_json::json!({"focus": focus("alice", 1, "h1", &["a"])});
         let (_, is_error) =
-            result_of(server.call_tool("flow_attention_publish", &args, Some("alice")));
+            result_of(server.call_tool("phlow_attention_publish", &args, Some("alice")));
         assert!(!is_error);
         let (result, is_error) =
-            result_of(server.call_tool("flow_attention_publish", &args, Some("alice")));
+            result_of(server.call_tool("phlow_attention_publish", &args, Some("alice")));
         assert!(is_error, "{result}");
     }
 
@@ -1095,12 +1095,12 @@ mod tests {
     fn parity_b5_alignment_without_partner_focus_fails_closed() {
         let mut server = server();
         let _ = result_of(server.call_tool(
-            "flow_attention_publish",
+            "phlow_attention_publish",
             &serde_json::json!({"focus": focus("alice", 1, "h1", &["a"])}),
             Some("alice"),
         ));
         let (result, is_error) = result_of(server.call_tool(
-            "flow_attention_alignment",
+            "phlow_attention_alignment",
             &serde_json::json!({"agent_id": "ghost"}),
             Some("alice"),
         ));
@@ -1123,7 +1123,7 @@ mod tests {
         let mut server = server();
         server.set_attention_board(Arc::clone(&shared));
         let _ = result_of(server.call_tool(
-            "flow_attention_publish",
+            "phlow_attention_publish",
             &serde_json::json!({"focus": focus("alice", 1, "h1", &["a"])}),
             Some("alice"),
         ));

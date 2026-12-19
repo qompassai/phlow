@@ -469,7 +469,7 @@ mod tests {
                 "receipt field {field} would carry inputs"
             );
         }
-        assert!(!text.contains("flow_run"));
+        assert!(!text.contains("phlow_run"));
     }
 
     #[test]

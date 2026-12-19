@@ -29,7 +29,7 @@ so they are the most tightly held:
 
 - Checks are **configured explicitly** in TOML: a name and an exact
   argv. No globbing, no shell interpolation, no PATH search surprises.
-- `phlow check [name]` / `flow_check` runs the named check, or all of
+- `phlow check [name]` / `phlow_check` runs the named check, or all of
   them. A missing check is an error, never a silent skip.
 - Checks run **on the host**, and a project test executes code: the
   operator who configures a check is asserting they trust that argv.

@@ -62,7 +62,7 @@ pub fn alignment(a: &Focus, b: &Focus) -> Result<Alignment, AttentionError> {
 
 /// The outcome of the coordination rule for a pair of foci.
 ///
-/// JSON-tagged: this is the shape MCP `flow_attention_decide` and the
+/// JSON-tagged: this is the shape MCP `phlow_attention_decide` and the
 /// A2A coordination message carry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "decision", rename_all = "snake_case")]

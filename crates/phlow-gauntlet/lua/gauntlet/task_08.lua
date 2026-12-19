@@ -295,7 +295,7 @@ end
     ev('mock server written: ' .. mock_path)
     local security = require('security')
     local approvals = {
-        { SERVER_REAL, 'flow_status' },
+        { SERVER_REAL, 'phlow_status' },
         { SERVER_MOCK, 'gauntlet_echo' },
         { SERVER_MOCK, 'gauntlet_add' },
         { SERVER_MOCK, 'gauntlet_blob' },

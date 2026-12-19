@@ -34,7 +34,7 @@ fn outcome(
 ) -> RunOutcome {
     RunOutcome {
         run_id: run_id.to_owned(),
-        task_class: "flow_run".to_owned(),
+        task_class: "phlow_run".to_owned(),
         plan: "test plan".to_owned(),
         checks_json: "[{\"name\":\"theodolite_zero\",\"status\":\"ok\"}]".to_owned(),
         reviewer_verdict: verdict.map(str::to_owned),

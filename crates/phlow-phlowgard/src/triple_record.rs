@@ -8,7 +8,7 @@
 //! on, because the verdict is a deterministic function of the
 //! stated facts and `decide()` is free and already runs on every
 //! action. What was missing is a corpus of *real* gate traffic:
-//! multi-step sessions, `flow_*` plans included, with outcome
+//! multi-step sessions, `phlow_*` plans included, with outcome
 //! labels `decide()` does not itself produce. This module is the
 //! recorder for that traffic.
 //!

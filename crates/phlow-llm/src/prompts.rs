@@ -184,7 +184,7 @@ mod tests {
         // system_prompt_prefers_skills_file_byte_for_byte below.
         let fixture = include_str!("../tests/fixtures/llm_golden.json");
         let golden: serde_json::Value = serde_json::from_str(fixture).unwrap();
-        let tool_desc = "- flow_run: run things\n- flow_check: check things";
+        let tool_desc = "- phlow_run: run things\n- phlow_check: check things";
         let lang_profile = "## Python\n- formatter: ruff";
         assert_eq!(
             default_system_prompt(tool_desc, lang_profile),
@@ -204,7 +204,7 @@ mod tests {
         let fixture = include_str!("../tests/fixtures/llm_golden.json");
         let golden: serde_json::Value = serde_json::from_str(fixture).unwrap();
         let template = golden["system_prompt_template"].as_str().unwrap();
-        let tool_desc = "- flow_run: run things\n- flow_check: check things";
+        let tool_desc = "- phlow_run: run things\n- phlow_check: check things";
         let lang_profile = "## Python\n- formatter: ruff";
         assert_eq!(
             load_system_prompt(Some(template), tool_desc, lang_profile),

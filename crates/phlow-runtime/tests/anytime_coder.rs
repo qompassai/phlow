@@ -6,14 +6,14 @@
 //! (rung-1 anatomy): in 19 of 23 budget-death runs the coder's patch
 //! already passed host verification when the budget died — the only
 //! missing artifact was the closing text turn — and all 249 in-loop
-//! `flow_check` events returned aggregate `unverified`, so the model
+//! `phlow_check` events returned aggregate `unverified`, so the model
 //! never saw a signal that entitled it to stop.
 //!
-//! The contract under test: (a) the coder scores every `flow_check`
+//! The contract under test: (a) the coder scores every `phlow_check`
 //! result and retains a snapshot of the best scored workspace state,
 //! restoring it on budget exhaustion when it strictly outranks the
 //! final state; (b) the D-1060 closing turn extends to the coder,
-//! after any restore; (c) `flow_check` events record the called check
+//! after any restore; (c) `phlow_check` events record the called check
 //! name and the per-check statuses. Validation tests pin salvage;
 //! adversarial tests pin that ties keep the earliest snapshot, that
 //! closing-turn prose cannot fabricate verification, that an
@@ -208,7 +208,7 @@ fn write_turn(id: &str, content: &str) -> Value {
 }
 
 fn check_turn(id: &str, arguments: Value) -> Value {
-    chat_tools(json!([tool_call(id, "flow_check", arguments)]))
+    chat_tools(json!([tool_call(id, "phlow_check", arguments)]))
 }
 
 fn read_turn(id: &str) -> Value {
@@ -228,13 +228,13 @@ fn role_state<'a>(report: &'a Value, role: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("role {role} ran"))
 }
 
-/// The coder's `flow_check` events in this report, in order.
+/// The coder's `phlow_check` events in this report, in order.
 fn coder_check_events(report: &Value) -> Vec<&Value> {
     report["events"]
         .as_array()
         .expect("events array")
         .iter()
-        .filter(|event| event["role"] == json!("coder") && event["tool"] == json!("flow_check"))
+        .filter(|event| event["role"] == json!("coder") && event["tool"] == json!("phlow_check"))
         .collect()
 }
 
@@ -366,7 +366,7 @@ fn coder_closing_turn_fires_once_with_tools_off() {
         json!("I only read calc.py; no changes made.")
     );
     assert_eq!(coder["turns"], json!(4), "budget + exactly one closing");
-    // No flow_check ran, so no snapshot was ever retained.
+    // No phlow_check ran, so no snapshot was ever retained.
     assert_eq!(coder.get("anytime_snapshot"), None);
     assert_eq!(llm.post_count(), 6, "no call beyond the closing turn");
     let payloads = llm.payloads();

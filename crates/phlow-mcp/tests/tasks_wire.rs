@@ -6,7 +6,7 @@
 //!
 //! Proven here:
 //! * `server/discover` advertises the extension;
-//! * a Tasks-negotiating client's `flow_run` becomes a task
+//! * a Tasks-negotiating client's `phlow_run` becomes a task
 //!   (`resultType: "task"`), polls `working`, and lands
 //!   `completed` carrying the run's real result;
 //! * with the operator-approval hold armed, a task is created
@@ -181,7 +181,7 @@ async fn task_lifecycle_end_to_end() {
     let resp = wire
         .request(
             "tools/call",
-            json!({"name": "flow_run", "arguments": {"task": "build the thing"}}),
+            json!({"name": "phlow_run", "arguments": {"task": "build the thing"}}),
         )
         .await;
     assert_eq!(resp["result"]["resultType"], "task", "{resp}");
@@ -220,7 +220,7 @@ async fn approval_hold_denies_and_approves_through_tasks_update() {
     let resp = wire
         .request(
             "tools/call",
-            json!({"name": "flow_run", "arguments": {"task": "denied run"}}),
+            json!({"name": "phlow_run", "arguments": {"task": "denied run"}}),
         )
         .await;
     assert_eq!(resp["result"]["resultType"], "task", "{resp}");
@@ -268,7 +268,7 @@ async fn approval_hold_denies_and_approves_through_tasks_update() {
     let resp = wire
         .request(
             "tools/call",
-            json!({"name": "flow_run", "arguments": {"task": "approved run"}}),
+            json!({"name": "phlow_run", "arguments": {"task": "approved run"}}),
         )
         .await;
     let approved_id = resp["result"]["taskId"]
@@ -305,7 +305,7 @@ async fn cancel_held_task_and_unknown_task_refusal() {
     let resp = wire
         .request(
             "tools/call",
-            json!({"name": "flow_run", "arguments": {"task": "never runs"}}),
+            json!({"name": "phlow_run", "arguments": {"task": "never runs"}}),
         )
         .await;
     let task_id = resp["result"]["taskId"]
@@ -339,7 +339,7 @@ async fn comparison_sync_vs_task_same_workload() {
     let sync_resp = sync_wire
         .request(
             "tools/call",
-            json!({"name": "flow_run", "arguments": {"task": "compare me"}}),
+            json!({"name": "phlow_run", "arguments": {"task": "compare me"}}),
         )
         .await;
     let sync_requests = sync_wire.next_id;
@@ -354,7 +354,7 @@ async fn comparison_sync_vs_task_same_workload() {
     let created = task_wire
         .request(
             "tools/call",
-            json!({"name": "flow_run", "arguments": {"task": "compare me"}}),
+            json!({"name": "phlow_run", "arguments": {"task": "compare me"}}),
         )
         .await;
     assert_eq!(created["result"]["resultType"], "task", "{created}");
@@ -387,7 +387,7 @@ async fn comparison_sync_vs_task_same_workload() {
         let (mut wire, _serve) =
             serve(handler(GatedRuntime { gate: None }, false), capabilities).await;
         let resp = wire
-            .request("tools/call", json!({"name": "flow_run", "arguments": {}}))
+            .request("tools/call", json!({"name": "phlow_run", "arguments": {}}))
             .await;
         assert_eq!(resp["error"]["code"], -32602, "{resp}");
         assert!(
@@ -411,7 +411,7 @@ async fn comparison_approval_hold_does_not_leak_into_sync_shape() {
     let resp = wire
         .request(
             "tools/call",
-            json!({"name": "flow_run", "arguments": {"task": "sync despite the hold"}}),
+            json!({"name": "phlow_run", "arguments": {"task": "sync despite the hold"}}),
         )
         .await;
     assert_eq!(resp["result"]["resultType"], "complete", "{resp}");
@@ -423,13 +423,13 @@ async fn comparison_approval_hold_does_not_leak_into_sync_shape() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unnegotiated_clients_and_short_tools_stay_synchronous() {
-    // No extension declared: flow_run answers synchronously,
+    // No extension declared: phlow_run answers synchronously,
     // exactly as before the extension existed.
     let (mut wire, _serve) = serve(handler(GatedRuntime { gate: None }, false), json!({})).await;
     let resp = wire
         .request(
             "tools/call",
-            json!({"name": "flow_run", "arguments": {"task": "sync run"}}),
+            json!({"name": "phlow_run", "arguments": {"task": "sync run"}}),
         )
         .await;
     assert_eq!(resp["result"]["resultType"], "complete", "{resp}");
@@ -443,7 +443,7 @@ async fn unnegotiated_clients_and_short_tools_stay_synchronous() {
     );
 
     // A negotiating client calling a non-task-capable tool also
-    // answers synchronously: only flow_run becomes a task.
+    // answers synchronously: only phlow_run becomes a task.
     let (mut wire, _serve) = serve(
         handler(GatedRuntime { gate: None }, false),
         tasks_capabilities(),
@@ -452,7 +452,7 @@ async fn unnegotiated_clients_and_short_tools_stay_synchronous() {
     let resp = wire
         .request(
             "tools/call",
-            json!({"name": "flow_status", "arguments": {}}),
+            json!({"name": "phlow_status", "arguments": {}}),
         )
         .await;
     assert_eq!(resp["result"]["resultType"], "complete", "{resp}");

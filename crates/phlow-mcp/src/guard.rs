@@ -24,7 +24,7 @@
 //! - notifications (no `id`) are dropped silently and never
 //!   executed — the fleet contract for every migrated server,
 //!   held here because this surface carries write-class tools
-//!   (`flow_run`)
+//!   (`phlow_run`)
 //! - every other frame forwards to the SDK **verbatim**: method
 //!   dispatch, typed-envelope validation, and the per-request
 //!   `_meta` version gate are the SDK's. The handler additionally
@@ -198,7 +198,7 @@ pub fn classify(line: &[u8]) -> GuardAction {
     };
     // No `id` key: a notification. Dropped silently — and never
     // executed (the fleet contract; this surface carries the
-    // write-class `flow_run`).
+    // write-class `phlow_run`).
     if !object.contains_key("id") {
         return GuardAction::Drop;
     }
@@ -454,7 +454,7 @@ mod tests {
         // fleet contract; write-class tools on this surface).
         assert_eq!(
             classify_str(
-                "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"flow_run\",\"arguments\":{\"task\":\"x\"}}}"
+                "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"phlow_run\",\"arguments\":{\"task\":\"x\"}}}"
             ),
             GuardAction::Drop
         );
@@ -597,7 +597,7 @@ mod tests {
 
     #[test]
     fn strict_tools_call_params_are_refused() {
-        let frame = "{\"id\":3,\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"flow_status\",\"arguments\":{},\"bogus\":1}}";
+        let frame = "{\"id\":3,\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"phlow_status\",\"arguments\":{},\"bogus\":1}}";
         match classify_str(frame) {
             GuardAction::Respond(f) => {
                 assert_eq!(f["id"], 3);
@@ -607,7 +607,7 @@ mod tests {
             other => panic!("expected respond, got {other:?}"),
         }
         // The modern retry fields are accepted (and ignored).
-        let frame = "{\"id\":3,\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"flow_status\",\"arguments\":{},\"inputResponses\":{},\"requestState\":\"s\"}}";
+        let frame = "{\"id\":3,\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"phlow_status\",\"arguments\":{},\"inputResponses\":{},\"requestState\":\"s\"}}";
         assert!(matches!(classify_str(frame), GuardAction::Forward(_)));
     }
 
@@ -647,7 +647,7 @@ mod tests {
         for frame in [
             "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"server/discover\",\"params\":{\"_meta\":{}}}",
             "{\"id\":2,\"jsonrpc\":\"2.0\",\"method\":\"tools/list\",\"params\":{\"_meta\":{}}}",
-            "{\"id\":3,\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"flow_status\",\"arguments\":{},\"_meta\":{}}}",
+            "{\"id\":3,\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"phlow_status\",\"arguments\":{},\"_meta\":{}}}",
             "{\"id\":4,\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"params\":{\"_meta\":{}}}",
         ] {
             match classify_str(frame) {

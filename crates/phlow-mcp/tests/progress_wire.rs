@@ -257,7 +257,7 @@ async fn negotiated_run_carries_progress_live_and_floor() {
     let resp = wire
         .request(
             "tools/call",
-            json!({"name": "flow_run", "arguments": {"task": "build the thing"}}),
+            json!({"name": "phlow_run", "arguments": {"task": "build the thing"}}),
         )
         .await;
     assert_eq!(resp["result"]["resultType"], "task", "{resp}");
@@ -313,7 +313,7 @@ async fn tasks_only_client_sees_no_progress_anywhere() {
     let resp = wire
         .request(
             "tools/call",
-            json!({"name": "flow_run", "arguments": {"task": "plain run"}}),
+            json!({"name": "phlow_run", "arguments": {"task": "plain run"}}),
         )
         .await;
     let task_id = resp["result"]["taskId"]
@@ -338,7 +338,7 @@ async fn unknown_revision_is_not_negotiated() {
     let resp = wire
         .request(
             "tools/call",
-            json!({"name": "flow_run", "arguments": {"task": "future run"}}),
+            json!({"name": "phlow_run", "arguments": {"task": "future run"}}),
         )
         .await;
     let task_id = resp["result"]["taskId"]
@@ -370,7 +370,7 @@ async fn held_task_tail_is_empty_until_release() {
     let resp = wire
         .request(
             "tools/call",
-            json!({"name": "flow_run", "arguments": {"task": "held run"}}),
+            json!({"name": "phlow_run", "arguments": {"task": "held run"}}),
         )
         .await;
     assert_eq!(resp["result"]["status"], "input_required", "{resp}");

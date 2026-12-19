@@ -5,7 +5,7 @@
 //! cargo run -p phlow-mcp --example mcp_probe -- <command> [args...] [--call <tool> [json-args]]
 //! ```
 //!
-//! Examples: `mcp_probe -- phlow serve --call flow_status`;
+//! Examples: `mcp_probe -- phlow serve --call phlow_status`;
 //! `mcp_probe -- fathom --config fathom.toml serve`.
 //! This is the C2.4 gate harness: the client is proven against
 //! real migrated servers (phlow itself, fathom), not only
@@ -31,7 +31,7 @@ fn main() {
         let tool = server_args
             .get(pos + 1)
             .cloned()
-            .unwrap_or_else(|| "flow_status".to_string());
+            .unwrap_or_else(|| "phlow_status".to_string());
         let args = server_args
             .get(pos + 2)
             .and_then(|text| serde_json::from_str(text).ok())

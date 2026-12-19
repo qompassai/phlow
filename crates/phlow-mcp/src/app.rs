@@ -3,23 +3,23 @@
 //! One read-only App: the approval queue + workflow run board. The
 //! server advertises the Apps extension in its capabilities, declares
 //! the board as an ordinary `ui://` resource carrying the Apps MIME
-//! type, and links it from `flow_status` via the tool's
+//! type, and links it from `phlow_status` via the tool's
 //! `_meta.ui.resourceUri`. The HTML is a single self-contained file
 //! (no external origins — the resource's `_meta.ui.csp` allows none)
 //! rendered at read time from a live snapshot of the server's real
 //! state (see [`crate::server::McpServer::workflow_board`]); when a
 //! host's bridge answers, the page can refresh its status section by
-//! calling `flow_status` through the host.
+//! calling `phlow_status` through the host.
 //!
 //! The render bound (the pilot's `live: false` equivalent): a
 //! resource read never runs a workflow and never executes an
 //! operator check. It reads the runtime's status report — which
 //! already carries the configured checks with their last-known
 //! state and the last run's report — plus the joint-attention
-//! board's current foci. `flow_check` stays an explicit tool call.
+//! board's current foci. `phlow_check` stays an explicit tool call.
 //!
 //! Graceful degradation is structural, not a fallback path:
-//! `flow_status` keeps returning the complete status as its
+//! `phlow_status` keeps returning the complete status as its
 //! ordinary text result whether or not the client declared the
 //! extension. The App is an enhancement for hosts that render it,
 //! never the only path to the data.
@@ -82,7 +82,7 @@ pub fn board_resource() -> Resource {
         "Phlow's workflow state rendered as an MCP App: runtime health, the \
          configured operator-approved checks, the last run's report, and the \
          joint-attention board. The same status is available as ordinary \
-         text from the flow_status tool."
+         text from the phlow_status tool."
             .to_string(),
     );
     resource.mime_type = Some(APP_MIME_TYPE.to_string());
@@ -92,7 +92,7 @@ pub fn board_resource() -> Resource {
 
 /// Render the board HTML from a live snapshot taken at read time
 /// (the payload [`crate::server::McpServer::workflow_board`]
-/// builds: `flow_status` data plus the attention board).
+/// builds: `phlow_status` data plus the attention board).
 pub fn render_board(payload: &Value) -> String {
     embed_payload(payload)
 }
@@ -210,7 +210,7 @@ var initial = JSON.parse(document.getElementById("board-data").textContent);
 render(initial);
 // MCP Apps bridge (SEP-1865): when a host renders this page, it
 // answers ui/initialize over postMessage; the app may then ask
-// the host to call flow_status and push the fresh result back
+// the host to call phlow_status and push the fresh result back
 // as ui/notifications/tool-result. If no host answers, the
 // embedded snapshot above stands — degradation is the default.
 (function () {
@@ -247,7 +247,7 @@ render(initial);
     appInfo: {name: "phlow-workflow-board", version: "1"},
     appCapabilities: {}
   }).then(function () {
-    return send("tools/call", {name: "flow_status", arguments: {}});
+    return send("tools/call", {name: "phlow_status", arguments: {}});
   }).then(function (result) {
     var content = (result && result.content) || [];
     for (var i = 0; i < content.length; i++) {

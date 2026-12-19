@@ -11,7 +11,7 @@
 //!   3,000-event log vs 200 checkpoint resumes over the same log
 //!   extended by 3 events.
 //!
-//! Every server mode dispatches the same N `flow_status` calls
+//! Every server mode dispatches the same N `phlow_status` calls
 //! with the same passport shape, so the only difference between
 //! arms is the trajectory machinery under test.
 
@@ -33,33 +33,33 @@ const POLICY: &str = r#"
 version = 1
 
 [[tools]]
-name = "flow_status"
+name = "phlow_status"
 
 [[tools]]
-name = "flow_check"
+name = "phlow_check"
 effects = ["check-spent"]
 requires = { effects_excludes = ["check-spent"] }
 
 [[tools]]
-name = "flow_run"
+name = "phlow_run"
 effects = ["run-spent"]
 requires = { effects_excludes = ["run-spent"] }
 
 [[tools]]
-name = "flow_attention_publish"
+name = "phlow_attention_publish"
 
 [[tools]]
-name = "flow_attention_focus"
+name = "phlow_attention_focus"
 
 [[tools]]
-name = "flow_attention_alignment"
+name = "phlow_attention_alignment"
 
 [[tools]]
-name = "flow_attention_decide"
+name = "phlow_attention_decide"
 requires = { effects_contains = ["run-spent"] }
 
 [[tools]]
-name = "flow_attention_lease"
+name = "phlow_attention_lease"
 "#;
 
 fn passport() -> String {
@@ -76,7 +76,7 @@ fn passport() -> String {
         "task_hash": TASK_HASH,
         "label": "run",
         "scope_source": "label_bundle",
-        "tools": ["flow_status", "flow_check", "flow_run"],
+        "tools": ["phlow_status", "phlow_check", "phlow_run"],
         "resources": [],
         "arg_scope": {},
         "iat": now - 5,
@@ -98,7 +98,7 @@ fn dispatch_loop(server: &mut McpServer<FakeRuntime>, token: Option<&str>, n: us
     for i in 0..n {
         let nonce = format!("bench-nonce-{i}");
         let outcome = server.call_tool_with_passport(
-            "flow_status",
+            "phlow_status",
             &args,
             Some("bench-1"),
             token,
@@ -130,14 +130,14 @@ fn long_log() -> (Policy, Vec<phlow_phlowgard::Event>) {
     let args: Value = json!({});
     for _ in 0..1000 {
         let action = ProposedAction::ToolCall {
-            tool: "flow_status".to_string(),
+            tool: "phlow_status".to_string(),
             args: args.clone(),
         };
         let decision = trajectory.propose(&action).expect("propose succeeds");
         assert!(matches!(decision, Decision::Allow(_)));
         let digest = decision.digest().to_string();
         trajectory
-            .record_tool_result("flow_status", &digest)
+            .record_tool_result("phlow_status", &digest)
             .expect("result records");
     }
     let events = trajectory.events().to_vec();
@@ -178,13 +178,13 @@ fn main() {
             let args: Value = json!({});
             for _ in 0..200 {
                 let action = ProposedAction::ToolCall {
-                    tool: "flow_status".to_string(),
+                    tool: "phlow_status".to_string(),
                     args: args.clone(),
                 };
                 let decision = runtime.propose(&action).expect("propose succeeds");
                 let digest = decision.digest().to_string();
                 runtime
-                    .record_tool_result("flow_status", &digest)
+                    .record_tool_result("phlow_status", &digest)
                     .expect("result records");
             }
             let snapshot = export_snapshot(&runtime, "task-A").expect("export succeeds");

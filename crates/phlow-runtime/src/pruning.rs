@@ -49,7 +49,7 @@ pub use tool_prune::session::ToolAccess as PruneAccess;
 /// that is never pruned (DESIGN.md §5's always-on core set — the
 /// file tools and the check runner are how a session reads, writes,
 /// and verifies, whatever the brief retrieval thinks of them).
-pub const ALWAYS_ON_TOOLS: [&str; 4] = ["file_read", "file_list", "file_write", "flow_check"];
+pub const ALWAYS_ON_TOOLS: [&str; 4] = ["file_read", "file_list", "file_write", "phlow_check"];
 
 /// The standing criteria hint for a role: the task criteria a role
 /// run carries alongside its brief, so the prune scores the catalog

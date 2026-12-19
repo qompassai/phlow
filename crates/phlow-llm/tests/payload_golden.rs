@@ -23,7 +23,7 @@ fn payload_map(with_tools: bool) -> Map<String, Value> {
     let tools = if with_tools {
         vec![serde_json::json!({
             "type": "function",
-            "function": {"name": "flow_run", "parameters": {}},
+            "function": {"name": "phlow_run", "parameters": {}},
         })]
     } else {
         Vec::new()
@@ -87,5 +87,5 @@ fn chat_message_fixture_parses() {
         response["tool_calls"].as_array().unwrap().len()
     );
     assert_eq!(parsed.tool_calls[0].id, "c1");
-    assert_eq!(parsed.tool_calls[0].name.as_deref(), Some("flow_run"));
+    assert_eq!(parsed.tool_calls[0].name.as_deref(), Some("phlow_run"));
 }

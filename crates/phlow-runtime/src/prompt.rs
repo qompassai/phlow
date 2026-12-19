@@ -169,7 +169,7 @@ pub fn system_prompt_for_role_variant(role: &str, variant: ContractVariant) -> S
         }
         // Anytime contract (D-1075 rung 2): the rung-1 anatomy showed
         // coders dying mid write→check loop because the in-loop signal
-        // never said yes — every recorded flow_check was a named call
+        // never said yes — every recorded phlow_check was a named call
         // whose aggregate came back "unverified", while the host's
         // unnamed (all-checks) run on the same state returned "ok".
         // The contract therefore names the unnamed call and phrases
@@ -177,12 +177,12 @@ pub fn system_prompt_for_role_variant(role: &str, variant: ContractVariant) -> S
         "coder" => {
             "Implement the plan using file tools, then explain changes. Fix check failures. \
              Work anytime: write the assigned target module first, as a complete candidate, \
-             before refining anything. Immediately after that first write, run flow_check \
-             with no name argument — an unnamed flow_check runs all the configured checks — \
-             and treat its result as your verification signal: when the flow_check result \
+             before refining anything. Immediately after that first write, run phlow_check \
+             with no name argument — an unnamed phlow_check runs all the configured checks — \
+             and treat its result as your verification signal: when the phlow_check result \
              reports status \"ok\", stop working and reply with your summary. Only when the \
              checks do not pass, use your remaining turns to improve the candidate, \
-             re-running the unnamed flow_check after each change. The configured checks \
+             re-running the unnamed phlow_check after each change. The configured checks \
              are the only verification route: do not create your own test harness or \
              scratch files (for example run_test.py or execute_test.sh) in the workspace — \
              the tool surface has no delete, so any file you write stays as a change."
@@ -584,12 +584,12 @@ mod tests {
     #[test]
     fn anytime_coder_contract_names_the_unnamed_check_and_stop_rule() {
         // D-1075 rung 2: the coder contract is anytime-shaped — target
-        // module first, unnamed (all-checks) flow_check immediately,
+        // module first, unnamed (all-checks) phlow_check immediately,
         // stop on the aggregate status the result actually carries —
         // and it states the scratch-file position (no delete tool).
         let coder = system_prompt_for_role("coder");
         assert!(coder.contains("write the assigned target module first"));
-        assert!(coder.contains("run flow_check with no name argument"));
+        assert!(coder.contains("run phlow_check with no name argument"));
         assert!(coder.contains("reports status \"ok\", stop working"));
         assert!(coder.contains("do not create your own test harness or scratch files"));
         assert!(coder.contains("the tool surface has no delete"));

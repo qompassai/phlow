@@ -4,7 +4,7 @@
 //! scripted, capturing transport:
 //!
 //! 1. A run on a seat with `[agent] task_class` records its outcome
-//!    row under that class (not the `flow_run` surface name) and
+//!    row under that class (not the `phlow_run` surface name) and
 //!    leaves a plan-divergence record derived from its own plan.
 //! 2. When a lesson card exists for the class, the planner receives
 //!    it as run context — and the planner's system prompt is

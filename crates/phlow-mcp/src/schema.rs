@@ -240,8 +240,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn flow_run_schema() -> Value {
-        crate::protocol::tool_spec("flow_run")
+    fn phlow_run_schema() -> Value {
+        crate::protocol::tool_spec("phlow_run")
             .unwrap()
             .input_schema
             .clone()
@@ -249,8 +249,8 @@ mod tests {
 
     #[test]
     fn accepts_valid_arguments() {
-        assert!(validate_arguments(&json!({"task": "x"}), &flow_run_schema()).is_ok());
-        let status_schema = crate::protocol::tool_spec("flow_status")
+        assert!(validate_arguments(&json!({"task": "x"}), &phlow_run_schema()).is_ok());
+        let status_schema = crate::protocol::tool_spec("phlow_status")
             .unwrap()
             .input_schema
             .clone();
@@ -259,13 +259,13 @@ mod tests {
 
     #[test]
     fn rejects_wrong_type_with_python_message() {
-        let err = validate_arguments(&json!({"task": 1}), &flow_run_schema()).unwrap_err();
+        let err = validate_arguments(&json!({"task": 1}), &phlow_run_schema()).unwrap_err();
         assert_eq!(err.to_string(), "Expected string arguments");
     }
 
     #[test]
     fn rejects_missing_and_unknown_with_python_message() {
-        let err = validate_arguments(&json!({"bogus": 1}), &flow_run_schema()).unwrap_err();
+        let err = validate_arguments(&json!({"bogus": 1}), &phlow_run_schema()).unwrap_err();
         assert_eq!(
             err.to_string(),
             "Missing arguments: ['task']; unknown arguments: ['bogus']"

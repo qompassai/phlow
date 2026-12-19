@@ -11,7 +11,7 @@
 /// Denial for the removed `shell_exec` tool: arbitrary commands and cwd
 /// overrides are disabled; configure exact named check argv instead.
 pub const SHELL_DENIAL: &str = "Arbitrary commands and cwd overrides are disabled. \
-    Configure exact named check argv and use flow_check.";
+    Configure exact named check argv and use phlow_check.";
 
 /// Denial for the removed `lsp_check` tool: no implicit language command
 /// execution; configure a named lint/typecheck or attach editor tools.
@@ -123,7 +123,7 @@ mod tests {
         assert_eq!(
             denial.message(),
             "Arbitrary commands and cwd overrides are disabled. \
-             Configure exact named check argv and use flow_check."
+             Configure exact named check argv and use phlow_check."
         );
         assert!(!denial.clean());
         assert!(!denial.verified());
@@ -150,6 +150,6 @@ mod tests {
     fn denial_display_names_tool() {
         let text = DisabledError::shell_exec().to_string();
         assert!(text.starts_with("shell_exec: "));
-        assert!(text.contains("flow_check"));
+        assert!(text.contains("phlow_check"));
     }
 }

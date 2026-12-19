@@ -152,7 +152,7 @@ pub struct RunOutcome {
     pub run_id: String,
     /// Caller classification of the task. The runtime passes the
     /// operator-declared `[agent] task_class` when the seat config
-    /// names one, and its surface name (`flow_run`) otherwise (PH-6).
+    /// names one, and its surface name (`phlow_run`) otherwise (PH-6).
     pub task_class: String,
     /// The plan the run executed (planner summary).
     pub plan: String,
@@ -723,7 +723,7 @@ mod tests {
     fn outcome(run_id: &str, status: &str) -> RunOutcome {
         RunOutcome {
             run_id: run_id.to_owned(),
-            task_class: "flow_run".to_owned(),
+            task_class: "phlow_run".to_owned(),
             plan: "the plan".to_owned(),
             checks_json: "[{\"name\":\"tests\",\"status\":\"ok\"}]".to_owned(),
             reviewer_verdict: Some("approved".to_owned()),
@@ -835,11 +835,11 @@ mod tests {
             "model_calls": 0,
             "skills": ["alpha", "beta", "alpha", "", 42]
         });
-        let row = RunOutcome::from_report("run-fx", "flow_run", &report, 5);
+        let row = RunOutcome::from_report("run-fx", "phlow_run", &report, 5);
         assert_eq!(row.skills, vec!["alpha".to_owned(), "beta".to_owned()]);
         // A report without the key records no skills — never a guess.
         let bare = serde_json::json!({"status": "ok", "roles": [], "checks": []});
-        let row = RunOutcome::from_report("run-bare", "flow_run", &bare, 5);
+        let row = RunOutcome::from_report("run-bare", "phlow_run", &bare, 5);
         assert!(row.skills.is_empty());
     }
 
@@ -878,7 +878,7 @@ mod tests {
                     context_chars, wall_ms, model_ids_json, status,
                     verification_strength, origin_lane, content_label,
                     evidence, created_at)
-                VALUES ('run-old', 'flow_run', 'p', '[]', 'approved', 1, 0, 0,
+                VALUES ('run-old', 'phlow_run', 'p', '[]', 'approved', 1, 0, 0,
                     NULL, 7, '[\"m\"]', 'ok', 'tool_checked', 'phlow', 'nsfw',
                     'old evidence', '2026-01-01T00:00:00');",
             )
@@ -927,7 +927,7 @@ mod tests {
             "tool_calls": 7,
             "model_calls": 9
         });
-        let row = RunOutcome::from_report("run-9", "flow_run", &report, 1234);
+        let row = RunOutcome::from_report("run-9", "phlow_run", &report, 1234);
         assert_eq!(row.plan, "plan text");
         assert_eq!(row.reviewer_verdict.as_deref(), Some("approved"));
         assert_eq!(
@@ -976,7 +976,7 @@ mod tests {
         // the first-entry reading recorded `approved` here, which is
         // exactly the wart the rung-4 report flagged (corpus run F2).
         let report = two_cycle_report(true, false, "failed");
-        let row = RunOutcome::from_report("run-2cycle-ar", "flow_run", &report, 9);
+        let row = RunOutcome::from_report("run-2cycle-ar", "phlow_run", &report, 9);
         assert_eq!(row.reviewer_verdict.as_deref(), Some("not_approved"));
         assert_eq!(row.status, "failed");
         assert_eq!(row.cycles, 2);
@@ -988,7 +988,7 @@ mod tests {
         // overturned. The final verdict is the approval the run
         // ended under.
         let report = two_cycle_report(false, true, "ok");
-        let row = RunOutcome::from_report("run-2cycle-ra", "flow_run", &report, 9);
+        let row = RunOutcome::from_report("run-2cycle-ra", "phlow_run", &report, 9);
         assert_eq!(row.reviewer_verdict.as_deref(), Some("approved"));
         assert_eq!(row.status, "ok");
     }
@@ -1010,7 +1010,7 @@ mod tests {
             "tool_calls": 0,
             "model_calls": 0
         });
-        let row = RunOutcome::from_report("run-fallback", "flow_run", &report, 9);
+        let row = RunOutcome::from_report("run-fallback", "phlow_run", &report, 9);
         assert_eq!(row.reviewer_verdict.as_deref(), Some("error"));
     }
 
@@ -1034,7 +1034,7 @@ mod tests {
             "tool_calls": 0,
             "model_calls": 0
         });
-        let row = RunOutcome::from_report("run-rc", "flow_run", &report, 7);
+        let row = RunOutcome::from_report("run-rc", "phlow_run", &report, 7);
         let checks: serde_json::Value = serde_json::from_str(&row.checks_json).unwrap();
         let checks = checks.as_array().unwrap();
         assert_eq!(checks.len(), 4);
