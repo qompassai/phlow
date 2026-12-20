@@ -1,6 +1,6 @@
 # Capability doc — phlow
 
-- **Server:** phlow 0.1.3 (`ai.qompass/phlow`)
+- **Server:** phlow 0.2.0 (`ai.qompass/phlow`)
 - **Implementation:** rmcp
 - **Protocol era:** 2026-07-28
 - **Transport:** stdio
@@ -26,7 +26,7 @@
     ```markdown
     # Capability doc — phlow
 
-    - **Server:** phlow 0.1.3 (`ai.qompass/phlow`)
+    - **Server:** phlow 0.2.0 (`ai.qompass/phlow`)
     - **Implementation:** rmcp
     - **Protocol era:** 2026-07-28
     - **Transport:** stdio

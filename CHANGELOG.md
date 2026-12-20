@@ -5,22 +5,6 @@ All notable changes to phlow are documented here. Format follows
 
 ## [Unreleased]
 
-### Changed
-
-- Rename (Owner direction 2026-12-19): the MCP tool wire names are
-  now `phlow_*` — `phlow_run`, `phlow_status`, `phlow_check`,
-  `phlow_attention_alignment`, `phlow_attention_decide`,
-  `phlow_attention_focus`, `phlow_attention_publish`,
-  `phlow_attention_lease` — replacing the `flow_*` names carried over
-  from the Python predecessor. No tool requires its old name: the
-  names are plain string constants in phlow-mcp, bound by no trait,
-  public Rust API, or external wire contract, and every in-estate
-  consumer is updated in the same act. The old `flow_*` names are
-  NOT served as aliases; clients must use the `phlow_*` names.
-  phlow-mcp declares a minor bump for the rename (0.1.3 -> 0.2.0).
-  The legacy Python tree under `flow/` keeps its historical names,
-  frozen per the 2026-09-28 decision.
-
 ### Removed
 
 - The legacy Python tree (Owner order 2026-12-19): the `flow/`
@@ -46,6 +30,31 @@ All notable changes to phlow are documented here. Format follows
   tree. The `FLOWGUARD-MAPPING` spec labels in phlow-mcp are now
   `PHLOWGARD-MAPPING`. Entries below this one keep the name as it
   was written at the time.
+
+## [0.2.0] - 2026-12-20
+
+### Changed
+
+- Rename (Owner direction 2026-12-19): the MCP tool wire names are
+  now `phlow_*` — `phlow_run`, `phlow_status`, `phlow_check`,
+  `phlow_attention_alignment`, `phlow_attention_decide`,
+  `phlow_attention_focus`, `phlow_attention_publish`,
+  `phlow_attention_lease` — replacing the `flow_*` names carried over
+  from the Python predecessor. No tool requires its old name: the
+  names are plain string constants in phlow-mcp, bound by no trait,
+  public Rust API, or external wire contract, and every in-estate
+  consumer is updated in the same act. The old `flow_*` names are
+  NOT served as aliases; clients must use the `phlow_*` names.
+  phlow-mcp declares a minor bump for the rename (0.1.3 -> 0.2.0).
+  The legacy Python tree under `flow/` keeps its historical names,
+  frozen per the 2026-09-28 decision.
+
+- Version bump executed (2026-12-20): phlow-mcp 0.1.3 -> 0.2.0, the
+  minor declared above for the rename. Crate, server.json (both
+  entries), the agent card, dependent pins (cli, gauntlet, runtime,
+  srguard-battery, tools), and the book's capabilities page move
+  together; the INSTRUCTIONS string's "(phlow-mcp 0.2.0)" is now
+  the crate's actual version. Cargo.lock follows.
 
 ## [0.1.3] - 2026-12-02
 
