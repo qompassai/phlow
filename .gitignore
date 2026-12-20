@@ -1,11 +1,3 @@
-__pycache__/
-*.pyc
-*.pyo
-*.egg-info/
-dist/
-build/
-.venv/
-venv/
 *.db
 *.db-shm
 *.db-wal

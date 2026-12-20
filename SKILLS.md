@@ -4,32 +4,33 @@ This is a repository playbook explicitly referenced by `AGENTS.md` and `CLAUDE.m
 It is not an automatically loaded Agent Skill or a new runtime plugin. Read only the
 section relevant to the task; resolve executable paths on the current machine.
 
-## Python implementation or bug fix
+## Rust implementation or bug fix
 
-1. Read the affected code and tests plus `pyproject.toml`. Define behavior and non-goals.
+1. Read the affected crate code and tests. Define behavior and non-goals.
 2. Reproduce the failure with a focused test. Include real invalid-input or I/O cases.
 3. Apply one minimal patch preserving runtime trust, limits and API contracts.
 4. Run the focused test, then the applicable gates below from the repository root.
 5. Review the final diff and report exact outcomes, including unavailable tools.
 
-With an existing development environment:
-
 ```sh
-.venv/bin/python -m pytest -q
-.venv/bin/python -m ruff check .
-.venv/bin/python -m ruff format --check .
+cargo test -p <crate> -- <focused test name>
+cargo clippy --workspace --all-targets
+cargo fmt --check
 git diff --check
 ```
 
-For a focused run, replace the pytest argument with the actual affected test path.
-Dependencies belong in a project environment; if it is missing, report that or obtain
-approval to set it up. Do not pull an Ollama model or run a paid API to test offline code.
+For a focused run, replace the test argument with the actual affected test name.
+Dependencies belong in the workspace `Cargo.toml`; if a tool is missing, report
+that or obtain approval to set it up. Do not pull an Ollama model or run a paid
+API to test offline code.
 
 ## Trust, checks or editor/MCP changes
 
-Use the relevant tests in `tests/test_security_config.py`, `tests/test_limits.py`,
-`tests/test_checks.py`, `tests/test_runtime.py`, `tests/test_editor.py` and
-`tests/test_mcp_cli.py`. Inspect assertions rather than assuming a filename covers the change.
+Use the relevant Rust tests: `crates/phlow-mcp/tests/passport_battery.rs` and
+`manifest_agreement.rs` for the MCP surface, `crates/phlow-cli/tests/cli.rs` for
+CLI behaviour, and the `phlow-runtime` / `phlow-checks` suites for the shared
+runtime and the checks. Inspect assertions rather than assuming a filename
+covers the change.
 
 Preserve explicit operator configuration, fixed approved argv, containment, atomic writes,
 freshness and output bounds. Test missing tools, permission/containment rejection, timeout,
@@ -38,7 +39,7 @@ Neovim integration separately. Do not require Rose or Diver for unrelated Phlow 
 
 ## Lua additions or shared Lua review
 
-Phlow's Python checks do not validate Lua. If Lua is changed, use LuaJIT parsing and the
+Phlow's Rust checks do not validate Lua. If Lua is changed, use LuaJIT parsing and the
 strict settings in
 [Diver's LuaLS profile](https://github.com/qompassai/Diver/blob/main/lsp/lua_ls.lua):
 
@@ -60,7 +61,7 @@ prefer precise types and guards to blanket `any`, blind casts or suppressions.
 Follow LuaJIT syntax behavior from
 [Diver's StyLua profile](https://github.com/qompassai/Diver/blob/main/lsp/stylua_ls.lua),
 but preserve the target repository's formatting configuration. Do not mistake formatting
-for semantic diagnostics or claim Lua passed based on Python checks.
+for semantic diagnostics or claim Lua passed based on Rust checks.
 
 ## Model-transfer packet
 

@@ -40,31 +40,11 @@
       let
         pkgs = nixpkgs.legacyPackages.${system};
 
-        # python3.12: the pinned nixpkgs' sphinx 9.1.0 (pulled in via
-        # httpx's test closure) no longer supports 3.11.
+        # python3.12: bare interpreter for the repo's stdlib-only
+        # helper scripts (tools/fleet-checks, tools/corpus-rung3,
+        # crates/phlow-gui/serving). The Python product tree that
+        # needed a packaged environment was removed 2026-12-19.
         python = pkgs.python312;
-
-        pythonEnv = python.withPackages (ps: with ps; [
-          httpx
-          rich
-          ps."prompt-toolkit"
-          # Dev tools
-          pytest
-          ruff
-        ]);
-
-        flowPkg = python.pkgs.buildPythonPackage {
-          pname = "phlow";
-          version = "0.1.0";
-          src = ./.;
-          format = "pyproject";
-          nativeBuildInputs = [ python.pkgs.hatchling ];
-          propagatedBuildInputs = with python.pkgs; [
-            httpx
-            rich
-            python.pkgs."prompt-toolkit"
-          ];
-        };
 
         # Exact toolchain from rust-toolchain.toml. The sha256 is the hash of
         # the nightly channel manifest for the pinned date (not of the
@@ -242,7 +222,7 @@
           inputsFrom = [ phlow-workspace ];
           buildInputs = [
             toolchain
-            pythonEnv
+            python
             pkgs.ollama
             pkgs.ruff
             pkgs.shellcheck

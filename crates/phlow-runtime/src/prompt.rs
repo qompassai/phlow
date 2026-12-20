@@ -13,8 +13,10 @@ use serde_json::{Map, Value};
 /// always the production template whenever this crate is built from the
 /// phlow source tree — never a silent fallback.
 ///
-/// A test pins this byte-identical to `flow/skills/system_prompt.md` so the
-/// vendored copy cannot drift from the Python source.
+/// The Python source it was vendored from (`flow/skills/system_prompt.md`)
+/// was removed with the Python tree on 2026-12-19 (docs/decisions.md);
+/// this copy is now the sole source, and a test pins its length and
+/// SHA-256 so any edit is a deliberate, reviewed act.
 pub const VENDORED_SYSTEM_PROMPT: &str = include_str!("../skills/system_prompt.md");
 
 /// The three agent roles, in pipeline order.
@@ -527,9 +529,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vendored_prompt_matches_python_source() {
-        let python = include_str!("../../../flow/skills/system_prompt.md");
-        assert_eq!(VENDORED_SYSTEM_PROMPT, python, "vendored copy drifted");
+    fn vendored_prompt_is_pinned() {
+        // The prompt was vendored from the Python tree's
+        // `flow/skills/system_prompt.md`, and a drift test pinned the two
+        // together. The Python tree was removed on 2026-12-19 (Owner
+        // order; docs/decisions.md), so the vendored copy is the sole
+        // source and is pinned directly: changing it is a deliberate,
+        // reviewed act, not drift against a second implementation.
+        use sha2::{Digest, Sha256};
+        assert_eq!(VENDORED_SYSTEM_PROMPT.len(), 1466);
+        assert_eq!(
+            format!("{:x}", Sha256::digest(VENDORED_SYSTEM_PROMPT.as_bytes())),
+            "3ba15d37936f61522753d4bac9c28aa9d3616560b014069e3aa3b112eea7e9bb"
+        );
     }
 
     #[test]

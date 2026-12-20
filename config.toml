@@ -25,18 +25,18 @@ max_context_chars = 100000
 max_task_chars = 16000
 
 [checks.tests]
-cmd = [".venv/bin/python", "-m", "pytest", "-q"]
+cmd = ["cargo", "test", "--workspace"]
 timeout = 120000 # milliseconds
 required = true
 kind = "test"
-filetypes = ["python"]
+filetypes = ["rust"]
 
 [checks.lint]
-cmd = [".venv/bin/ruff", "check", "flow", "tests"]
+cmd = ["cargo", "clippy", "--workspace", "--all-targets"]
 timeout = 30000
 required = true
 kind = "lint"
-filetypes = ["python"]
+filetypes = ["rust"]
 
 # Context compaction cost model (SoL-Pi online compaction). These are
 # the engine's historical defaults, now named and inspectable; the

@@ -21,6 +21,19 @@ All notable changes to phlow are documented here. Format follows
   The legacy Python tree under `flow/` keeps its historical names,
   frozen per the 2026-09-28 decision.
 
+### Removed
+
+- The legacy Python tree (Owner order 2026-12-19): the `flow/`
+  package, the root Python `tests/`, `runtime.py`, `pyproject.toml`,
+  and `plugins/example_tool.py` are removed; the 2026-09-28
+  frozen-as-history posture is superseded and phlow is Rust-only.
+  The passport battery's prototype-minted token remains as an
+  embedded fixture in phlow-mcp's Rust tests (v08
+  cross-implementation control, v09 fail-closed rename-boundary
+  pin). The repo's own `config.toml` checks, the flake's Python
+  package, and the docs were updated in the same act. See
+  `docs/decisions.md` (2026-12-19, Python tree removal).
+
 ### Fixed
 
 - Fleet shape cure (2026-12-11): the agent card invocation now names the installed member `/opt/phlow/bin/phlow` (was `~/.local/bin/phlow`, in both the invocation block and `supportedInterfaces`). Card invocation only, per the cure programme scope; no code change.

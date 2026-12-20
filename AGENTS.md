@@ -50,8 +50,9 @@ These rules govern development of Phlow, not automatic loading into its model ru
   Do not log secrets or download models during routine tests.
 - Missing checks/tools, stale content, exhausted budgets and empty cached diagnostics are
   not verification. Reviewer approval does not substitute for host-run checks.
-- Python is governed by `pyproject.toml`. If adding/editing Lua, read the strict Lua
-  contract in `SKILLS.md`; do not weaken nil/union/shape checks.
+- The workspace is Rust: `Cargo.toml` and `rust-toolchain.toml` govern. If
+  adding/editing Lua, read the strict Lua contract in `SKILLS.md`; do not
+  weaken nil/union/shape checks.
 
 ## Verify and hand off
 

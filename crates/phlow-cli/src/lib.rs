@@ -47,9 +47,11 @@ use cli::{Cli, Commands};
 use signal::{EXIT_COMMAND_FAILED, EXIT_USAGE};
 use wiring::CliRuntime;
 
-/// Version string. The legacy Python tree prints `Flow {flow.__version__}`;
-/// the Rust product is `Phlow {VERSION}` — the differential test that pinned
-/// the two together was removed when the products diverged (see tests/cli.rs).
+/// Version string. The legacy Python tree printed `Flow {flow.__version__}`;
+/// the Rust product is `Phlow {VERSION}`. The differential test that pinned
+/// the two together was removed with the Python tree on 2026-12-19
+/// (docs/decisions.md); the banner is now pinned directly by the
+/// `version_banner_is_pinned` unit test.
 pub const VERSION: &str = "1.0.0";
 
 /// Run the CLI to completion and return the process exit code.
@@ -469,31 +471,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn version_matches_python_package() {
-        // The legacy Python tree lives at the workspace root (two levels
-        // above this crate's manifest dir). Resolved at compile time so the
-        // cross-check works on any machine the repo is synced to, instead of
-        // a hardcoded VM path.
-        let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..");
-        let python_version = std::process::Command::new("python3")
-            .args([
-                "-c",
-                &format!(
-                    "import sys; sys.path.insert(0, r'{}'); \
-                     import flow; print(flow.__version__)",
-                    workspace_root.display()
-                ),
-            ])
-            .output()
-            .expect("python3 must run for the version cross-check");
-        let python_version = String::from_utf8_lossy(&python_version.stdout);
-        assert_eq!(
-            format!("Phlow {}", python_version.trim()),
-            format!("Phlow {VERSION}")
-        );
+    fn version_banner_is_pinned() {
+        // The banner was originally cross-checked against the legacy
+        // Python package's `flow.__version__`. The Python tree was
+        // removed on 2026-12-19 (Owner order; docs/decisions.md), so
+        // the banner is pinned directly: changing it is a deliberate,
+        // reviewed act, not drift against a second implementation.
         assert_eq!(VERSION, "1.0.0");
+        assert_eq!(format!("Phlow {VERSION}"), "Phlow 1.0.0");
     }
 
     #[test]

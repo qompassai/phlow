@@ -84,3 +84,44 @@ dispatch case (v09) now pins the rename boundary instead: a
 passport scoped to a retired name is refused for the renamed
 tool, failing closed; v08 still verifies the token's signature
 and claims as the cross-implementation control.
+
+## 2026-12-19 — Legacy Python tree removed
+
+Owner order (2026-12-19): "remove the python stuff from phlow and
+update the bin to serve the new names." The 2026-09-28 decision
+freezing the legacy Python tree as history is superseded.
+
+Removed: the `flow/` package, the root Python `tests/`,
+`runtime.py`, `pyproject.toml`, and `plugins/example_tool.py`.
+Updated in the same act: the flake (the `flowPkg` Python package
+and the prototype's `pythonEnv` are gone; the devShell keeps a
+bare python3.12 for the stdlib-only helper scripts under `tools/`
+and `crates/phlow-gui/serving/`), the repo's own `config.toml`
+checks (now the Rust workspace's cargo gates), `AGENTS.md`,
+`SKILLS.md`, and `README.md`.
+
+What the removal did NOT touch:
+
+- The passport battery's prototype-minted ES256 token: it is an
+  embedded string constant in
+  `crates/phlow-mcp/tests/passport_battery.rs`, not a file in the
+  Python tree, and no Python is executed by the battery. v08
+  (signature/claims verification) and v09 (fail-closed refusal of
+  the retired `flow_check` scope for `phlow_check`) survive
+  unchanged as Rust tests.
+- The differential unit test in phlow-cli that imported `flow` to
+  cross-check the CLI banner: replaced by a direct pin of the
+  banner (`version_banner_is_pinned`). The banner itself
+  (`Phlow 1.0.0`) is unchanged.
+- Python-shaped tooling that is not the prototype: the randori
+  crate's `tools/*.py`, `tools/fleet-checks/*.py` (live test
+  infrastructure for phlow-checks), `tools/corpus-rung3/`, and
+  `crates/phlow-gui/serving/print_result.py` — all stdlib-only
+  scripts serving the Rust workspace.
+- Historical records keep the Python tree's names as written.
+- The two drift-pin tests that held phlow-runtime's vendored system
+  prompt byte-identical to `flow/skills/system_prompt.md` (a
+  compile-time `include_str!` in `prompt.rs` and a filesystem read in
+  `tests/runtime.rs`) were retired with their subject: the vendored
+  copy at `crates/phlow-runtime/skills/system_prompt.md` is now the
+  sole source, pinned directly by length and SHA-256 in `prompt.rs`.

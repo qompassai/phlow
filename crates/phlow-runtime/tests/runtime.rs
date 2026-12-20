@@ -308,23 +308,6 @@ fn runtime(dir: &std::path::Path, toml: &str, trusted: bool, llm: ScriptLlm) -> 
 // ---------------------------------------------------------------------------
 
 #[test]
-fn vendored_prompt_is_byte_identical_to_flow_skills() {
-    // Path derived from the crate location, not the developer's home: the
-    // repo root is three levels above this crate's manifest dir.
-    let shipped = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("flow/skills/system_prompt.md"),
-    )
-    .expect("flow skills prompt");
-    assert_eq!(
-        phlow_runtime::prompt::VENDORED_SYSTEM_PROMPT.as_bytes(),
-        shipped.as_slice()
-    );
-}
-
-#[test]
 fn resolved_prompt_substitutes_tools_and_profile() {
     let prompt = load_system_prompt(
         Some(phlow_runtime::prompt::VENDORED_SYSTEM_PROMPT),
