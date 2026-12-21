@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>phlow visualizer — Option 2 trial stage</title>
+<link data-trunk rel="rust" data-wasm-opt="0">
+<link data-trunk rel="copy-file" href="fixture.json">
+<link data-trunk rel="copy-file" href="atlas.json">
+<link data-trunk rel="copy-file" href="atlas.png">
+<link data-trunk rel="copy-file" href="roster.html">
+<link data-trunk rel="copy-file" href="inspector.html">
+<link data-trunk rel="copy-file" href="htmx.min.js">
+<script src="/htmx.min.js"></script>
+<style>
+  body { background:#241f2e; color:#e8e2d6; font-family:monospace; margin:16px; }
+  main { display:flex; gap:16px; align-items:flex-start; }
+  canvas { image-rendering:pixelated; background:#342c3e; border:2px solid #57496e; }
+  aside { background:#2e2739; border:1px solid #57496e; padding:8px 12px; min-width:220px; }
+  aside h2 { font-size:13px; margin:4px 0 8px; color:#c9a86a; }
+  .roster { list-style:none; margin:0; padding:0; font-size:12px; }
+  .roster li { margin:3px 0; }
+  .roster em { color:#9fd08a; font-style:normal; }
+  article { border-top:1px solid #57496e; padding:6px 0; font-size:12px; }
+  article h3 { margin:2px 0; font-size:12px; color:#c9a86a; }
+  article p { margin:2px 0; }
+  .meta { color:#9a8fb0; }
+</style>
+</head>
+<body>
+<h1 style="font-size:15px">phlow visualizer — trial stage (Option 2: inside phlow)</h1>
+<div id="stage"></div>
+</body>
+</html>

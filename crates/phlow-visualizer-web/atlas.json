@@ -1,0 +1,108 @@
+{
+  "rows": [
+    {
+      "agent_id": "boundhearts-bh-a",
+      "cell_h": 64,
+      "cell_w": 48,
+      "frames": 8,
+      "native_phase": "done",
+      "state": "done"
+    },
+    {
+      "agent_id": "boundhearts-bh-b",
+      "cell_h": 64,
+      "cell_w": 48,
+      "frames": 8,
+      "native_phase": "done",
+      "state": "done"
+    },
+    {
+      "agent_id": "boundhearts-bh-c",
+      "cell_h": 64,
+      "cell_w": 48,
+      "frames": 8,
+      "native_phase": "done",
+      "state": "done"
+    },
+    {
+      "agent_id": "edi-fairy-cluster-s3-20261217",
+      "cell_h": 64,
+      "cell_w": 48,
+      "frames": 8,
+      "native_phase": "failed",
+      "state": "done"
+    },
+    {
+      "agent_id": "garnetgal-caff-re-20261217",
+      "cell_h": 64,
+      "cell_w": 48,
+      "frames": 8,
+      "native_phase": "done",
+      "state": "done"
+    },
+    {
+      "agent_id": "leptos-s3-pilot-20261219",
+      "cell_h": 64,
+      "cell_w": 48,
+      "frames": 8,
+      "native_phase": "done",
+      "state": "done"
+    },
+    {
+      "agent_id": "mio-chan-intake-s3-20261217",
+      "cell_h": 64,
+      "cell_w": 48,
+      "frames": 8,
+      "native_phase": "failed",
+      "state": "done"
+    },
+    {
+      "agent_id": "modapp-logic-rung-20261217",
+      "cell_h": 64,
+      "cell_w": 48,
+      "frames": 8,
+      "native_phase": "done",
+      "state": "done"
+    },
+    {
+      "agent_id": "modapp-parity-rung3-20261217",
+      "cell_h": 64,
+      "cell_w": 48,
+      "frames": 8,
+      "native_phase": "done",
+      "state": "done"
+    },
+    {
+      "agent_id": "modapp-parity-rung4-20261217",
+      "cell_h": 64,
+      "cell_w": 48,
+      "frames": 8,
+      "native_phase": "done",
+      "state": "done"
+    },
+    {
+      "agent_id": "modapp-scene-audio-20261217",
+      "cell_h": 64,
+      "cell_w": 48,
+      "frames": 8,
+      "native_phase": "done",
+      "state": "done"
+    },
+    {
+      "agent_id": "modapp-texture-rung-20261217",
+      "cell_h": 64,
+      "cell_w": 48,
+      "frames": 8,
+      "native_phase": "done",
+      "state": "done"
+    },
+    {
+      "agent_id": "s3-propagation-groupf-20261217",
+      "cell_h": 64,
+      "cell_w": 48,
+      "frames": 8,
+      "native_phase": "done",
+      "state": "done"
+    }
+  ]
+}

@@ -1,0 +1,207 @@
+{
+  "format": "phlow-visualizer-fixture/1",
+  "frozen_from": "/home/phaedrus/.local/state/phlow/lanes",
+  "frozen_unix_ms": 1797810750290,
+  "lanes": [
+    {
+      "schema": 1,
+      "lane_id": "boundhearts-bh-a",
+      "commission": "BH-A boundhearts intake census, engine identification, re-home stand-up",
+      "phase": "done",
+      "step": "P0 premise + contract",
+      "pid": 3597149,
+      "started_unix_ms": 1797601132176,
+      "heartbeat_unix_ms": 1797601449129,
+      "progress": {},
+      "outcome": {
+        "kind": "completed",
+        "summary": "BH-A complete: census AGREE (1 file, 1679429275 B, control caught); engine RenPy 8.5.0.25111603 from bytes; census output ADMITTED (b5596320); record primo /mnt/bulk2/re-homes/boundhearts/records/BH-A/RECORD.md sealed fbabca74 PRESENT; checker full FINDINGS sole UNMANIFESTED extraction+records (concurrent BH-B/BH-C trees, defer to wave reconciliation); lane-close-check ACCEPTED on amended contract 7e8d9fcf"
+      }
+    },
+    {
+      "schema": 1,
+      "lane_id": "boundhearts-bh-b",
+      "commission": "BH-B .rpa extraction capability cure (boundhearts G-1)",
+      "phase": "done",
+      "step": "BH-B close ACCEPTED",
+      "pid": 1,
+      "started_unix_ms": 1797601387256,
+      "heartbeat_unix_ms": 1797601684503,
+      "progress": {},
+      "outcome": {
+        "kind": "completed",
+        "summary": "lane-close-check ACCEPTED contract ccb56e86; output rpa-census admitted manifest 7285f518; extraction AGREE 1930/1930 1555664853B; record seal 690c807b"
+      }
+    },
+    {
+      "schema": 1,
+      "lane_id": "boundhearts-bh-c",
+      "commission": "BH-C rpyc decompilation capability cure G-2 boundhearts",
+      "phase": "done",
+      "step": "population decompiled 13/13; record sealed; awaiting theodolite gate",
+      "started_unix_ms": 1797601056058,
+      "heartbeat_unix_ms": 1797602182240,
+      "progress": {},
+      "outcome": {
+        "kind": "completed",
+        "summary": "BH-C complete: branch already landed on main (c7e88d6); Hide/sl2vbar cure committed 0168ad5 on pax/fathom-rpyc-hide-cure-20261218; population 13/13 decompiled 0 refused; record /mnt/bulk2/re-homes/boundhearts/records/BH-C/RECORD.md seal 5dd8bb285b7e78b830766566e87d00e5e53a5d8476d2d5f5377206bd16c4248c; lane-close-check ACCEPTED"
+      }
+    },
+    {
+      "schema": 1,
+      "lane_id": "edi-fairy-cluster-s3-20261217",
+      "commission": "Edi + Fairy Factory 2 cluster: locate, verify, intake as programme holding + S3 Step-0 evidence dossier (Owner ruling 2026-12-17 18:25 PT)",
+      "phase": "failed",
+      "step": "close-out",
+      "pid": 2383660,
+      "started_unix_ms": 1797560803822,
+      "heartbeat_unix_ms": 1797561707388,
+      "progress": {},
+      "outcome": {
+        "kind": "failed",
+        "summary": "FC-1 fired: Edi + Fairy Factory 2 cluster unlocatable on hatch+primo (0/138 files verified vs census). Dossier (search record) registered + admitted in bespoke, census_coverage_check receipt valid. lane-close-check REFUSED on structural task_run_check block (377 sibling seats under shared pax parent) - known twin defect, Pax disposition. Record: hatch workspace/edi-fairy-cluster-s3-20261217/RECORD.md sealed PRESENT b50cd739."
+      }
+    },
+    {
+      "schema": 1,
+      "lane_id": "garnetgal-caff-re-20261217",
+      "commission": "Reverse-engineer GarnetGal.cmo3 (CAFF): de-obfuscate, two-route census, render attempt; evidence only, no ruling",
+      "phase": "done",
+      "step": "P4 close complete: lane-close-check ACCEPTED",
+      "pid": 3030,
+      "started_unix_ms": 1797559274945,
+      "heartbeat_unix_ms": 1797561837891,
+      "progress": {},
+      "outcome": {
+        "kind": "completed",
+        "summary": "CAFF recovered: round-trip identity MATCH (397310db...); census two-route agreement 0 diffs (27 params, 28 parts, 50 deformers, 61 meshes, 3 physics, 332 PNG + main.xml); 65 term-set terms, 0 hits over 172,998 strings; render FC-3 named gap (no Cubism route on primo); FC-1 fired+resolved, FC-2/4/5 not fired. Record hatch ~/workspace/garnetgal-caff-re-20261217/RECORD.md seal a296f0ec... PRESENT. Close-check ACCEPTED, contract ea150a92..., 4 outputs + record admitted."
+      }
+    },
+    {
+      "schema": 1,
+      "lane_id": "leptos-s3-pilot-20261219",
+      "commission": "Leptos S3 profile-split pilot for qompass.ai: 3 builds per configuration, median; measurement-gated",
+      "phase": "done",
+      "step": "closed",
+      "pid": 1688181,
+      "started_unix_ms": 1797744057643,
+      "heartbeat_unix_ms": 1797758478859,
+      "last_progress_unix_ms": 1797758478859,
+      "progress": {
+        "items_done": 7,
+        "items_total": 7,
+        "broker_job_id": "leptos-s3-recursion",
+        "broker_state": "done rc=1"
+      },
+      "outcome": {
+        "kind": "completed",
+        "summary": "ADOPT. Wall median 130.63 -> 72.87 s (0.5578); WASM 500947 -> 489930 B (97.80%); pages 441=441; metric (c) NO (F-D fired); S4 NOT TRIGGERED. Server binary 2.13x larger, fat LTO dropped by the change. Record: /home/phaedrus/.local/share/pax/leptos-s3-pilot-20261219/RECORD.md"
+      }
+    },
+    {
+      "schema": 1,
+      "lane_id": "mio-chan-intake-s3-20261217",
+      "commission": "Complete intake of Mio-chan ver1.04 (register key, re-home, tracker row) + S3 Step-0 evidence pass",
+      "phase": "failed",
+      "step": "close: PARTIAL-HELD on bespoke twin structural defect",
+      "pid": 2420910,
+      "started_unix_ms": 1797561792427,
+      "heartbeat_unix_ms": 1797562589226,
+      "progress": {},
+      "outcome": {
+        "kind": "failed",
+        "summary": "Work complete: intake verified (re-home + tracker row pre-existing; row read back once from ntranch/main 84dfa3c; no commit/push by this lane); census 54/54 agreement, coverage 100%; dossier filed; both outputs ADMITTED by bespoke twin. lane-close-check REFUSED: run-gate counts sibling dirs beside output roots as unregistered emitted children (same defect as edi-fairy + propagation lanes). Record PRESENT 377d0057. No determination made."
+      }
+    },
+    {
+      "schema": 1,
+      "lane_id": "modapp-logic-rung-20261217",
+      "commission": "Modification App game-logic rung, first slice: state model + save system + dialogue runtime; Intro slice end-to-end",
+      "phase": "done",
+      "step": "closed",
+      "pid": 2561386,
+      "started_unix_ms": 1797565567813,
+      "heartbeat_unix_ms": 1797567158054,
+      "progress": {},
+      "outcome": {
+        "kind": "completed",
+        "summary": "Game-logic first slice complete: state+save+dialogue in modapp-core; battery 13/13 rc=0, cargo test 39/0; Intro slice to END, spec-exact end state, save round-trip OK; census reconciled 45/45, 16764 lines; home CLEAN at re-pin; both bespoke outputs admitted, task-run blocked only on the twin shared-root defect. Record RECORD-B.md seal 287c2580."
+      }
+    },
+    {
+      "schema": 1,
+      "lane_id": "modapp-parity-rung3-20261217",
+      "commission": "Modification App parity part 3: finish the state-seeded walks",
+      "phase": "done",
+      "step": "",
+      "started_unix_ms": 1797580799493,
+      "heartbeat_unix_ms": 1797580799493,
+      "progress": {},
+      "outcome": {
+        "kind": "completed",
+        "summary": "Parity part 3 complete. Coverage 42/45 resources (93.3%): 44 walks, 21 WALK-AGREE (350/350 end-state, 189/189 surface fields), 23 WALK-DIVERGE all fixture-declared (D-12 + new proposals D-13..D-19), 0 unknown, 0 fixture errors, 0 STILL-GATED. Battery 13/13 rc=0, cargo test 76/76. Sentinels 4/4 + 3/3 PASS. Callee 9/9 AGREE. Home checker CLEAN (full). lane-close-check ACCEPTED, all outputs admitted. Record: hatch ~/workspace/modification-app-pipeline-20261217/RECORD-PARITY-3.md, sealed 4ec292f3."
+      }
+    },
+    {
+      "schema": 1,
+      "lane_id": "modapp-parity-rung4-20261217",
+      "commission": "Modification App parity rung 4: implement D-13..D-18, re-judge D-19",
+      "phase": "done",
+      "step": "close",
+      "started_unix_ms": 1797583798908,
+      "heartbeat_unix_ms": 1797583798908,
+      "progress": {},
+      "outcome": {
+        "kind": "completed",
+        "summary": "D-13..D-18 CLOSED spec-first (cargo test 76 to 90). D-19 unmasked at Shrink-3 enter:289, judged, proposal appended, not implemented. Corpus 45/45, 16764 lines; walks 42/44 AGREE, 2 declared (D-19, D-12); coverage 42/45 = 93.3%. Battery 13/13; sentinels 4/4 + 3/3; callee 9/9; home checker CLEAN. RECORD-PARITY-4 sealed 3dfd9fa7; lane-close-check ACCEPTED."
+      }
+    },
+    {
+      "schema": 1,
+      "lane_id": "modapp-scene-audio-20261217",
+      "commission": "Modification App torogao-scene audio surface: build the fleet-general audio state model in torogao-scene and re-judge the five UNPROVEN audio callees",
+      "phase": "done",
+      "step": "P6 close complete",
+      "started_unix_ms": 1797574526381,
+      "heartbeat_unix_ms": 1797574526382,
+      "progress": {},
+      "outcome": {
+        "kind": "completed",
+        "summary": "PARTIAL-HELD. Audio state model on branch pax/modapp-scene-audio-20261217 @ c5d3fba1 (pushed, read back, no merge). Five callees AGREE; D-5 expressed only. Gates: crate 60/0 (38+22), clippy 0, regression 60/0+13/0, scene proof PASS, inspect --audio = 4. Record RECORD-F-AUDIO.md seal 7fc25d81 PRESENT; BINDING-F-AUDIO.md seal f62dfc9c. Close held: task_run blocked by bespoke twin sibling-scan defect; home-checker build drift is another lane rebuild, holding untouched."
+      }
+    },
+    {
+      "schema": 1,
+      "lane_id": "modapp-texture-rung-20261217",
+      "commission": "Modification App texture-transcode rung (one-game-at-a-time pipeline, first title)",
+      "phase": "done",
+      "step": "",
+      "started_unix_ms": 1797566201359,
+      "heartbeat_unix_ms": 1797566201359,
+      "progress": {},
+      "outcome": {
+        "kind": "completed",
+        "summary": "Texture rung complete: 6,999/6,999 GST2 decoded to PNG, 0 refused, 287,761,428 PNG B; modapp-core validates manifest+remap (test 9/9); battery 9/9 rc=0 real compiles; checker CLEAN full. Record: hatch modification-app-pipeline-20261217/RECORD.md seal 68dff6fc. Close PARTIAL-HELD on bespoke twin self-binding defect only."
+      }
+    },
+    {
+      "schema": 1,
+      "lane_id": "s3-propagation-groupf-20261217",
+      "commission": "Propagate Owner §3 rulings gh2-p61c + gear-liberators CLEARED (2026-12-17) into night-school tracker",
+      "phase": "done",
+      "step": "P3 close — terminal report (close-out completed by Pax close-out act)",
+      "pid": 4287,
+      "started_unix_ms": 1797560004235,
+      "heartbeat_unix_ms": 1797560834743,
+      "last_progress_unix_ms": 1797560834743,
+      "progress": {
+        "items_done": 2,
+        "items_total": 2
+      },
+      "outcome": {
+        "kind": "completed",
+        "summary": "2/2 propagated: gh2-p61c S3 -> CLEARED (line 695), gear-liberators S3 -> CLEARED (line 211); commit+ls-remote c07a9d4fa96ef7784ecbfa166a3829c5abcdccdd; read-back PASS; FC-1..FC-4 not fired. Record: hatch ~/workspace/s3-propagation-groupf-20261217/RECORD.md, seal 4777b17ebd1e0068d477efa2958bb9cf040972099ad25f6bb9ccc529d0914692. Close-out: bloch facts +3 inserted; inbox candidate filed; lane-close-check REFUSED exit 3 = PARTIAL-HELD (bespoke task_run shared-root defect)."
+      }
+    }
+  ]
+}

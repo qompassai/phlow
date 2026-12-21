@@ -2214,6 +2214,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "phlow-visualizer"
+version = "0.1.0"
+dependencies = [
+ "phlow-attention",
+ "phlow-lanestatus",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "phlow-workspace"
 version = "0.2.0"
 dependencies = [
