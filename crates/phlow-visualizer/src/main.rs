@@ -1,8 +1,14 @@
-//! phlow-visualizer trial binary (Option 2).
+//! phlow-visualizer binary (Option 2, adopted 2026-12-20).
 //!
 //! Subcommands:
 //! - `freeze --store DIR --out FILE` — freeze the native lane store
 //!   into the shared fixture format, in-process.
+//! - `probe` — run the startup terminal capability probe once and
+//!   print its decision as JSON (route + reason + raw reply).
+//! - `show --fixture FILE [--tick N] [--route kitty|cell-block]` —
+//!   render one frame to the terminal, choosing the renderer by the
+//!   startup probe unless --route forces it (the decision and its
+//!   reason go to stderr; the frame goes to stdout).
 //! - `render --fixture FILE --outdir DIR [--ticks N]` — render every
 //!   surface artefact for the fixture (scene frames, filmstrips,
 //!   atlas, terminal capture text, roster) and write `measures.json`.
@@ -16,11 +22,12 @@
 
 use phlow_attention::FocusBoard;
 use phlow_attention::focus::Focus;
-use phlow_attention::snapshot::{Snapshot, TargetId};
 use phlow_attention::saliency::SaliencyInput;
+use phlow_attention::snapshot::{Snapshot, TargetId};
 use phlow_lanestatus::{LaneStatus, Phase, now_unix_ms};
 use phlow_visualizer::fixture::Fixture;
 use phlow_visualizer::model::AgentView;
+use phlow_visualizer::probe::{ProbeOutcome, Route};
 use phlow_visualizer::scene;
 use phlow_visualizer::sprites::{self, Image};
 use phlow_visualizer::term;
@@ -66,7 +73,8 @@ fn attention_round_trip(fixture: &Fixture) -> Result<(usize, usize), String> {
     let mut input = SaliencyInput::quiet();
     input.named_in_task = true;
     let target = TargetId::new("trial/visualizer").map_err(|e| format!("target: {e:?}"))?;
-    let snapshot = Snapshot::build(vec![(target, input)]).map_err(|e| format!("snapshot: {e:?}"))?;
+    let snapshot =
+        Snapshot::build(vec![(target, input)]).map_err(|e| format!("snapshot: {e:?}"))?;
     let mut board = FocusBoard::new();
     let mut published = 0usize;
     for (i, lane) in fixture.lanes.iter().enumerate() {
@@ -79,10 +87,11 @@ fn attention_round_trip(fixture: &Fixture) -> Result<(usize, usize), String> {
     }
     let mut equal = 0usize;
     for lane in &fixture.lanes {
-        if let Some(focus) = board.get(&lane.lane_id) {
-            if focus.agent_id == lane.lane_id && focus.top().is_some() {
-                equal += 1;
-            }
+        if let Some(focus) = board.get(&lane.lane_id)
+            && focus.agent_id == lane.lane_id
+            && focus.top().is_some()
+        {
+            equal += 1;
         }
     }
     Ok((published, equal))
@@ -175,7 +184,9 @@ fn render(fixture: &Fixture, outdir: &Path, ticks: usize) -> Result<serde_json::
 fn render_cmd(args: &[String]) -> Result<(), String> {
     let fixture_path = arg(args, "--fixture").ok_or("--fixture FILE required")?;
     let outdir = arg(args, "--outdir").ok_or("--outdir DIR required")?;
-    let ticks: usize = arg(args, "--ticks").and_then(|v| v.parse().ok()).unwrap_or(12);
+    let ticks: usize = arg(args, "--ticks")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(12);
     let t0 = Instant::now();
     let fixture = Fixture::load(Path::new(&fixture_path))?;
     let load_ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -186,7 +197,10 @@ fn render_cmd(args: &[String]) -> Result<(), String> {
         serde_json::to_string_pretty(&measures).map_err(|e| e.to_string())?,
     )
     .map_err(|e| format!("write measures: {e}"))?;
-    println!("{}", serde_json::to_string_pretty(&measures).map_err(|e| e.to_string())?);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&measures).map_err(|e| e.to_string())?
+    );
     Ok(())
 }
 
@@ -194,15 +208,35 @@ fn synthetic_cmd(args: &[String]) -> Result<(), String> {
     let outdir = arg(args, "--outdir").ok_or("--outdir DIR required")?;
     let phases = [
         ("synthetic-queued", Phase::Queued, "awaiting broker slot"),
-        ("synthetic-running", Phase::Running, "cargo test --workspace"),
-        ("synthetic-waiting", Phase::Waiting, "broker queue: job g30-build ahead"),
-        ("synthetic-blocked", Phase::Blocked, "needs Owner ruling on fixture"),
+        (
+            "synthetic-running",
+            Phase::Running,
+            "cargo test --workspace",
+        ),
+        (
+            "synthetic-waiting",
+            Phase::Waiting,
+            "broker queue: job g30-build ahead",
+        ),
+        (
+            "synthetic-blocked",
+            Phase::Blocked,
+            "needs Owner ruling on fixture",
+        ),
         ("synthetic-done", Phase::Done, "gate PASS 12/12"),
         ("synthetic-failed", Phase::Failed, "gate FAIL: 2 tests"),
     ];
     let lanes: Vec<LaneStatus> = phases
         .iter()
-        .map(|(id, phase, step)| LaneStatus::new(id, "SYNTHETIC all-phases pattern (not a real lane)", *phase, step, 1_000))
+        .map(|(id, phase, step)| {
+            LaneStatus::new(
+                id,
+                "SYNTHETIC all-phases pattern (not a real lane)",
+                *phase,
+                step,
+                1_000,
+            )
+        })
         .collect();
     let fixture = Fixture {
         format: "phlow-visualizer-fixture/1".to_owned(),
@@ -218,7 +252,10 @@ fn synthetic_cmd(args: &[String]) -> Result<(), String> {
         "These lanes are SYNTHETIC — one per native phase — rendered only to prove every state's sprite loop. They are not fleet lanes and not part of the fixture.\n",
     )
     .map_err(|e| format!("write SYNTHETIC.md: {e}"))?;
-    println!("{}", serde_json::to_string_pretty(&measures).map_err(|e| e.to_string())?);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&measures).map_err(|e| e.to_string())?
+    );
     Ok(())
 }
 
@@ -264,7 +301,8 @@ fn web_assets_cmd(args: &[String]) -> Result<(), String> {
         ));
     }
     roster.push_str("</ul>\n");
-    std::fs::write(dir.join("roster.html"), roster).map_err(|e| format!("write roster.html: {e}"))?;
+    std::fs::write(dir.join("roster.html"), roster)
+        .map_err(|e| format!("write roster.html: {e}"))?;
     std::fs::write(dir.join("inspector.html"), inspector)
         .map_err(|e| format!("write inspector.html: {e}"))?;
     println!("web assets in {}", dir.display());
@@ -274,7 +312,9 @@ fn web_assets_cmd(args: &[String]) -> Result<(), String> {
 fn kitty_cmd(args: &[String]) -> Result<(), String> {
     let fixture_path = arg(args, "--fixture").ok_or("--fixture FILE required")?;
     let out = arg(args, "--out").ok_or("--out FILE required")?;
-    let tick: usize = arg(args, "--tick").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let tick: usize = arg(args, "--tick")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
     let fixture = Fixture::load(Path::new(&fixture_path))?;
     let views: Vec<AgentView> = fixture
         .lanes
@@ -286,7 +326,73 @@ fn kitty_cmd(args: &[String]) -> Result<(), String> {
     stream.push_str("\r\n");
     stream.push_str(&term::roster(&views).replace('\n', "\r\n"));
     std::fs::write(&out, stream).map_err(|e| format!("write {out}: {e}"))?;
-    println!("kitty stream ({} bytes) in {out}", std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0));
+    println!(
+        "kitty stream ({} bytes) in {out}",
+        std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0)
+    );
+    Ok(())
+}
+
+fn probe_cmd() -> Result<(), String> {
+    let outcome = phlow_visualizer::probe::probe_terminal();
+    println!(
+        "{}",
+        serde_json::json!({
+            "route": outcome.route.as_str(),
+            "reason": outcome.reason,
+            "response": outcome.response,
+        })
+    );
+    Ok(())
+}
+
+fn show_cmd(args: &[String]) -> Result<(), String> {
+    let fixture_path = arg(args, "--fixture").ok_or("--fixture FILE required")?;
+    let tick: usize = arg(args, "--tick")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let fixture = Fixture::load(Path::new(&fixture_path))?;
+    let views: Vec<AgentView> = fixture
+        .lanes
+        .iter()
+        .map(|s| AgentView::from_status(s, fixture.frozen_unix_ms))
+        .collect();
+    let outcome = match arg(args, "--route").as_deref() {
+        Some("kitty") => ProbeOutcome {
+            route: Route::Kitty,
+            reason: "forced by --route kitty (probe skipped)".to_owned(),
+            response: None,
+        },
+        Some("cell-block") => ProbeOutcome {
+            route: Route::CellBlock,
+            reason: "forced by --route cell-block (probe skipped)".to_owned(),
+            response: None,
+        },
+        Some(other) => {
+            return Err(format!("--route {other}: expected kitty or cell-block"));
+        }
+        None => phlow_visualizer::probe::probe_terminal(),
+    };
+    eprintln!(
+        "phlow-visualizer: route {} ({})",
+        outcome.route.as_str(),
+        outcome.reason
+    );
+    let img = scene::compose(&views, tick);
+    let mut out = String::new();
+    match outcome.route {
+        Route::Kitty => {
+            out.push_str(&phlow_visualizer::kitty::transmit_png(&png::encode(&img)));
+            out.push_str("\r\n");
+            out.push_str(&term::roster(&views).replace('\n', "\r\n"));
+        }
+        Route::CellBlock => {
+            out.push_str(&term::half_blocks(&term::downscale(&img, 2)));
+            out.push_str(&term::roster(&views));
+        }
+    }
+    print!("{out}");
+    std::io::Write::flush(&mut std::io::stdout()).map_err(|e| format!("flush stdout: {e}"))?;
     Ok(())
 }
 
@@ -298,7 +404,12 @@ fn main() {
         Some("synthetic") => synthetic_cmd(&args),
         Some("web-assets") => web_assets_cmd(&args),
         Some("kitty") => kitty_cmd(&args),
-        _ => Err("usage: phlow-visualizer <freeze|render|synthetic|web-assets|kitty> [flags]".to_owned()),
+        Some("probe") => probe_cmd(),
+        Some("show") => show_cmd(&args),
+        _ => Err(
+            "usage: phlow-visualizer <freeze|render|synthetic|web-assets|kitty|probe|show> [flags]"
+                .to_owned(),
+        ),
     };
     if let Err(e) = result {
         eprintln!("phlow-visualizer: {e}");

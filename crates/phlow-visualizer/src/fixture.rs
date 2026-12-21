@@ -59,8 +59,8 @@ impl Fixture {
     /// Load a fixture written by [`Fixture::freeze`] (or by the
     /// Option-3 lane, in the same format).
     pub fn load(path: &Path) -> Result<Fixture, String> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        let text =
+            std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
         let fixture: Fixture =
             serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
         if fixture.format != "phlow-visualizer-fixture/1" {
@@ -91,7 +91,10 @@ mod tests {
             format: "phlow-visualizer-fixture/1".to_owned(),
             frozen_from: "test".to_owned(),
             frozen_unix_ms: 2_000,
-            lanes: vec![status("lane-a", Phase::Running), status("lane-b", Phase::Done)],
+            lanes: vec![
+                status("lane-a", Phase::Running),
+                status("lane-b", Phase::Done),
+            ],
             corrupt_records: 0,
         };
         let json = fixture.to_json().expect("serialises");

@@ -1,7 +1,7 @@
 [package]
 name = "phlow-visualizer"
 version = "0.1.0"
-description = "TRIAL (Option 2, Owner ruling 2026-12-20): fleet visualizer living inside phlow, reading lane state natively in-process"
+description = "Fleet visualizer inside phlow (Option 2, adopted by Owner ruling 2026-12-20): reads lane state natively in-process; the terminal surface probes for kitty graphics at startup and falls back to half-block cells"
 license = "Apache-2.0"
 repository = "https://github.com/qompassai/phlow"
 edition = "2024"
@@ -11,6 +11,10 @@ phlow-lanestatus = { path = "../phlow-lanestatus" }
 phlow-attention = { path = "../phlow-attention" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# crossterm: raw-mode control for the startup terminal capability probe
+# (probe.rs). Same version phlow-tui already carries; no other terminal
+# behaviour is taken from it — the probe speaks /dev/tty directly.
+crossterm = "0.29"
 
 [[bin]]
 name = "phlow-visualizer"
