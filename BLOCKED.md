@@ -2,7 +2,9 @@
 
 Rust-kind, blocked on an operator trust decision (zero fix attempts):
 
-- (task-242, check-child AF_INET/AF_INET6 socket() is not denied: ipv4_raw_socket_denied, ipv6_raw_socket_denied. The EPERM requirement needs a seccomp filter on the spawning thread, which children inherit. phlow-checks is `forbid(unsafe_code)`; rustix's seccomp surface could not be verified from this sandbox, and no seccomp crate (seccompiler/libseccomp) is in Cargo.lock. Unblock by approving either a reviewed seccomp dependency or a scoped unsafe boundary. Landlock and network namespaces do not make socket() itself fail.)
+(none open — the one entry below is struck, its decision given and its gate passed.)
+
+- ~~(task-242, check-child AF_INET/AF_INET6 socket() is not denied: ipv4_raw_socket_denied, ipv6_raw_socket_denied. The EPERM requirement needs a seccomp filter on the spawning thread, which children inherit. phlow-checks is `forbid(unsafe_code)`; rustix's seccomp surface could not be verified from this sandbox, and no seccomp crate (seccompiler/libseccomp) is in Cargo.lock. Unblock by approving either a reviewed seccomp dependency or a scoped unsafe boundary. Landlock and network namespaces do not make socket() itself fail.)~~ **STRUCK 2026-12-24**: this entry's premises went stale on main. The seccomp filter landed in 31b4750 (new phlow-seccomp crate, seccompiler 0.5.0) with the phlow-checks runner wiring (fail-closed in spawn_pinned), and 366028a extended the crate to filesystem confinement. The held trust decision was given by the Owner 2026-12-24 (reviewed seccomp dependency approved); the confirming lane's dependency review re-confirmed seccompiler over the libseccomp crate and rustix (which has no seccomp-filter surface), and its gate on main 4644f9d3 passed: task-242 4/4 cases, full gauntlet suite 356 passed / 0 failed, phlow-checks 88/0, phlow-seccomp 16/0, clippy clean on the three crates, plus an adversarial probe (raw SYS_socket via ctypes denied EPERM for AF_INET and AF_INET6; AF_UNIX socketpair control still works). Record: hatch ~/workspace/phlow-task242-seccomp-20261224/RECORD.md.
 
 ## Rescope round (2026-09-29): 31 tasks unblocked
 
