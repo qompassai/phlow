@@ -1,0 +1,23 @@
+[package]
+name = "phlow-bridge"
+version = "0.1.0"
+edition = "2024"
+description = "SPIKE (freemux method, clean-room): cross-CLI session bridge for phlow — bounded parsers for Claude Code and Codex on-disk session files, a named-pattern secret redactor, and a bounded continuation-pack builder. Fail-closed: an unrecognized session format is an error, never a guess. Landing is gated on the recorded spike gate (see SPIKE.md)."
+license = "Apache-2.0"
+repository = "https://github.com/qompassai/phlow"
+
+[lib]
+name = "phlow_bridge"
+path = "src/lib.rs"
+
+[[bin]]
+name = "phlow-bridge"
+path = "src/main.rs"
+
+[[bin]]
+name = "phlow-bridge-gate"
+path = "src/bin/gate.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

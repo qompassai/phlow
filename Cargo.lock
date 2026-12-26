@@ -1869,6 +1869,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "phlow-bridge"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "phlow-calibration"
 version = "0.1.0"
 dependencies = [
