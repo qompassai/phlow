@@ -155,12 +155,13 @@ fn content_text(content: &Value) -> String {
             for b in blocks {
                 let ty = b.get("type").and_then(Value::as_str).unwrap_or("");
                 if matches!(ty, "text" | "input_text" | "output_text")
-                    && let Some(t) = b.get("text").and_then(Value::as_str) {
-                        if !out.is_empty() {
-                            out.push('\n');
-                        }
-                        out.push_str(t);
+                    && let Some(t) = b.get("text").and_then(Value::as_str)
+                {
+                    if !out.is_empty() {
+                        out.push('\n');
                     }
+                    out.push_str(t);
+                }
             }
             out
         }
@@ -526,12 +527,13 @@ fn redact_bearer_jwt_url(s: &str) -> String {
     let lower = s.to_lowercase();
     while i < s.len() {
         if lower[i..].starts_with("bearer ")
-            && let Some((end, rep)) = redact_token_run(s, i + 7, 8) {
-                out.push_str("Bearer ");
-                out.push_str(&rep);
-                i = end;
-                continue;
-            }
+            && let Some((end, rep)) = redact_token_run(s, i + 7, 8)
+        {
+            out.push_str("Bearer ");
+            out.push_str(&rep);
+            i = end;
+            continue;
+        }
         if s[i..].starts_with("eyJ") {
             // JWT: three dot-separated base64url segments.
             let rest = &s[i..];
@@ -554,13 +556,14 @@ fn redact_bearer_jwt_url(s: &str) -> String {
             if let Some(at) = after.find('@') {
                 let authority = &after[..at];
                 if let Some(colon) = authority.find(':')
-                    && !authority.contains('/') {
-                        out.push_str("://");
-                        out.push_str(&authority[..colon + 1]);
-                        out.push_str(REDACTED);
-                        i += 3 + at;
-                        continue;
-                    }
+                    && !authority.contains('/')
+                {
+                    out.push_str("://");
+                    out.push_str(&authority[..colon + 1]);
+                    out.push_str(REDACTED);
+                    i += 3 + at;
+                    continue;
+                }
             }
         }
         let ch_len = s[i..].chars().next().map_or(1, char::len_utf8);
@@ -660,9 +663,10 @@ fn collect_values(s: &str) -> Vec<String> {
         if let Some(at) = s[after_start..].find('@') {
             let authority = &s[after_start..after_start + at];
             if let Some(colon) = authority.find(':')
-                && !authority.contains('/') {
-                    add(&authority[colon + 1..]);
-                }
+                && !authority.contains('/')
+            {
+                add(&authority[colon + 1..]);
+            }
         }
         from = after_start;
     }
