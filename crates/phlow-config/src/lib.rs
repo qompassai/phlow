@@ -29,11 +29,21 @@
 #![forbid(unsafe_code)]
 
 mod error;
+mod graph;
 mod load;
 mod mcp;
 mod model;
 
 pub use error::ConfigError;
+pub use graph::{
+    Admission, Cardinality, DIGEST_HEX_CHARS, Edge, FOREIGN_GRAPH_BYTES_MAX, FOREIGN_SLOT_MAX,
+    ForeignGraph, ForeignLink, ForeignNode, GRAPH_EDGES_MAX, GRAPH_ID_CHARS_MAX, GRAPH_NODES_MAX,
+    GRAPH_PARAM_KEY_CHARS_MAX, GRAPH_PARAM_VALUE_CHARS_MAX, GRAPH_PARAMS_PER_NODE_MAX,
+    GRAPH_PORT_NAME_CHARS_MAX, GRAPH_PORTS_PER_NODE_MAX, GraphDoc, GraphError, GraphNode,
+    NodeAccount, NodeKind, PlanStep, PortSpec, PublishState, PublishedGraph, StalePolicy,
+    TRANSLATION_ENTRIES_MAX, TRANSLATION_KIND_CHARS_MAX, TRANSLATION_REASON_CHARS_MAX, Translation,
+    TranslationOutcome, TranslationReport, TranslationTable, translate,
+};
 pub use load::{CONFIG_FILE_BYTES_MAX, LoadOptions, load_config};
 pub use mcp::{McpConfig, McpServerConfig, McpToolPolicy};
 pub use model::{

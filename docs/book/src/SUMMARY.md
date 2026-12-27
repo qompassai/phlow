@@ -15,6 +15,7 @@
 - [Configuration](configuration.md)
 - [TUI Controls](tui-controls.md)
 - [Workflows](workflows.md)
+- [Graph grammar](graph-grammar.md)
 
 # Code
 

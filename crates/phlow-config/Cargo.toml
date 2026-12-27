@@ -14,3 +14,10 @@ path = "src/lib.rs"
 # byte-identical with the Python side, so the TOML parser is load-bearing.
 # Only toml::Value is used; validation is explicit control flow, not derive.
 toml = "0.8"
+# serde_json: foreign graph exports (ComfyUI API format) are JSON; the
+# graph module parses them under hard bounds and assigns no meaning
+# beyond structure and literals.
+serde_json = "1"
+# sha2: SHA-256 document digests for the graph publish/compile split —
+# the same digest idiom as phlow-checks' executable pins.
+sha2 = "0.10"
