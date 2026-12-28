@@ -85,9 +85,23 @@ pub struct Cli {
 pub enum Commands {
     /// Run one task and print a JSON report.
     Run {
+        /// Run the stored graph bundle at this path: the graph is
+        /// loaded, admitted under the staleness law, and its plan is
+        /// handed to the same planner/coder/reviewer flow. Task words
+        /// become the run context (and the per-item list for loop
+        /// steps); with `--graph`, no task words are required.
+        #[arg(long)]
+        graph: Option<PathBuf>,
+
+        /// Admit a stale published graph knowingly (the grammar's
+        /// `UseStaleKnowingly` policy). Without this flag a stale
+        /// graph is refused, naming both digests.
+        #[arg(long, action = ArgAction::SetTrue)]
+        admit_stale: bool,
+
         /// Task words; joined with single spaces like Python's
         /// `" ".join(args.task)`.
-        #[arg(num_args = 1.., required = true)]
+        #[arg(num_args = 0.., required_unless_present = "graph")]
         task: Vec<String>,
     },
     /// Serve newline-framed MCP over stdio.
@@ -125,6 +139,35 @@ pub enum Commands {
         /// The lane-status operation to perform.
         #[command(subcommand)]
         action: LaneStatusCommands,
+    },
+    /// Stored workflow graphs: publish a document into a bundle, or
+    /// inspect a bundle's publication state.
+    Graph {
+        /// The graph operation to perform.
+        #[command(subcommand)]
+        action: GraphCommands,
+    },
+}
+
+/// Operations of the `graph` subcommand. `publish` writes a bundle
+/// (a document file plus its compiled published form); `check` is
+/// read-only and reports whether a bundle's document still matches
+/// its published form.
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum GraphCommands {
+    /// Publish a graph document file into a stored bundle.
+    Publish {
+        /// Document file: a `{"nodes": [...], "edges": [...]}` JSON
+        /// object in the graph grammar's stored encoding.
+        document: PathBuf,
+        /// Bundle file to write.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Load a bundle and report its publication state as JSON.
+    Check {
+        /// Bundle file written by `graph publish`.
+        bundle: PathBuf,
     },
 }
 
@@ -379,6 +422,58 @@ mod tests {
         assert!(Cli::try_parse_from(["phlow", "run"]).is_err());
         let cli = parse(&["phlow", "run", "hello", "world"]);
         assert!(matches!(cli.command, Some(Commands::Run { .. })));
+    }
+
+    #[test]
+    fn run_with_graph_needs_no_task_words() {
+        let cli = parse(&["phlow", "run", "--graph", "g.phlow-graph.json"]);
+        match cli.command {
+            Some(Commands::Run {
+                graph,
+                admit_stale,
+                task,
+            }) => {
+                assert_eq!(graph, Some(PathBuf::from("g.phlow-graph.json")));
+                assert!(!admit_stale);
+                assert!(task.is_empty());
+            }
+            other => panic!("expected a graph run, got {other:?}"),
+        }
+        let cli = parse(&[
+            "phlow",
+            "run",
+            "--graph",
+            "g.phlow-graph.json",
+            "--admit-stale",
+            "context",
+        ]);
+        match cli.command {
+            Some(Commands::Run {
+                admit_stale, task, ..
+            }) => {
+                assert!(admit_stale);
+                assert_eq!(task, vec!["context".to_owned()]);
+            }
+            other => panic!("expected a graph run, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn graph_publish_and_check_parse() {
+        let cli = parse(&["phlow", "graph", "publish", "doc.json", "--out", "g.json"]);
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Graph {
+                action: GraphCommands::Publish { .. }
+            })
+        ));
+        let cli = parse(&["phlow", "graph", "check", "g.json"]);
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Graph {
+                action: GraphCommands::Check { .. }
+            })
+        ));
     }
 
     #[test]

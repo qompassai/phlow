@@ -25,6 +25,7 @@
 
 pub mod a2a;
 mod cli;
+mod graph_cli;
 mod lanestatus;
 mod signal;
 mod timeskip;
@@ -176,6 +177,24 @@ fn dispatch(cli: &Cli) -> Result<i32, String> {
         return lanestatus::run_lane_status(cli, &config, action);
     }
 
+    // Stored-graph publish/check is served from the graph store
+    // alone: no model, editor, or runtime is built for it.
+    if let Some(Commands::Graph { action }) = &cli.command {
+        return graph_cli::run_graph_command(action);
+    }
+
+    // A graph run loads and admits its bundle before any runtime is
+    // built: a tampered or stale bundle is refused here, naming the
+    // cause, and never reaches the planner with a runtime behind it.
+    let graph_run = match &cli.command {
+        Some(Commands::Run {
+            graph: Some(path),
+            admit_stale,
+            ..
+        }) => Some(graph_cli::load_and_admit(path, *admit_stale)?),
+        _ => None,
+    };
+
     // Captured before `config` moves into the runtime; the TUI banner needs
     // both. `to_string_lossy` is display-only (the banner), never a path
     // used for filesystem access.
@@ -241,9 +260,24 @@ fn dispatch(cli: &Cli) -> Result<i32, String> {
     match &cli.command {
         Some(Commands::Serve) => serve(runtime),
         Some(Commands::A2aServe { a2a_port }) => a2a::serve_a2a(runtime, *a2a_port),
-        Some(Commands::Run { task }) => {
-            let result = runtime.run(&task.join(" "));
-            finish_report(runtime, &result)
+        Some(Commands::Run { task, .. }) => {
+            if let Some(graph) = &graph_run {
+                let rendered = graph_cli::render_task(graph, task)?;
+                let mut result = runtime.run(&rendered);
+                if let Some(object) = result.as_object_mut() {
+                    object.insert(
+                        "graph".to_owned(),
+                        graph_cli::graph_report_fields(
+                            &graph.admission,
+                            graph.loaded.published().plan().len(),
+                        ),
+                    );
+                }
+                finish_report(runtime, &result)
+            } else {
+                let result = runtime.run(&task.join(" "));
+                finish_report(runtime, &result)
+            }
         }
         Some(Commands::Check { .. }) => {
             let name = cli.command.as_ref().and_then(Commands::check_name);
@@ -264,6 +298,9 @@ fn dispatch(cli: &Cli) -> Result<i32, String> {
         }
         Some(Commands::LaneStatus { .. }) => {
             Err("lane-status reached runtime dispatch; intercept is broken".to_string())
+        }
+        Some(Commands::Graph { .. }) => {
+            Err("graph reached runtime dispatch; intercept is broken".to_string())
         }
     }
 }

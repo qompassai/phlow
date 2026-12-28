@@ -30,6 +30,7 @@
 
 mod error;
 mod graph;
+mod graph_store;
 mod load;
 mod mcp;
 mod model;
@@ -43,6 +44,10 @@ pub use graph::{
     NodeAccount, NodeKind, PlanStep, PortSpec, PublishState, PublishedGraph, StalePolicy,
     TRANSLATION_ENTRIES_MAX, TRANSLATION_KIND_CHARS_MAX, TRANSLATION_REASON_CHARS_MAX, Translation,
     TranslationOutcome, TranslationReport, TranslationTable, translate,
+};
+pub use graph_store::{
+    GRAPH_FILE_BYTES_MAX, GRAPH_FORMAT, GRAPH_FORMAT_VERSION, GraphStoreError, LoadedGraph,
+    bundle_digest, load_graph, load_graph_document, save_graph,
 };
 pub use load::{CONFIG_FILE_BYTES_MAX, LoadOptions, load_config};
 pub use mcp::{McpConfig, McpServerConfig, McpToolPolicy};

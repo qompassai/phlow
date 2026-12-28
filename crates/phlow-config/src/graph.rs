@@ -162,6 +162,13 @@ pub enum GraphError {
     /// accounts for every foreign node exactly once; no document is
     /// produced.
     TranslationIncomplete { report: TranslationReport },
+    /// A stored published form (graph persistence) carries a source
+    /// digest that is not a 64-character lowercase hex SHA-256.
+    InvalidDigest { value: String },
+    /// A stored published form (graph persistence) carries a plan
+    /// that is not structurally a plan: too many steps, a repeated
+    /// step target, or a malformed step.
+    InvalidPlan { reason: String },
 }
 
 impl fmt::Display for GraphError {
@@ -251,6 +258,12 @@ impl fmt::Display for GraphError {
                 report.untranslated_count(),
                 report.accounts().len()
             ),
+            GraphError::InvalidDigest { value } => {
+                write!(f, "invalid published digest: {value:?}")
+            }
+            GraphError::InvalidPlan { reason } => {
+                write!(f, "invalid published plan: {reason}")
+            }
         }
     }
 }
@@ -888,6 +901,70 @@ impl PublishedGraph {
     /// The compiled execution plan.
     pub fn plan(&self) -> &[PlanStep] {
         &self.plan
+    }
+
+    /// Reconstruct a published form from stored parts (graph
+    /// persistence). This is the one constructor besides
+    /// [`GraphDoc::publish`], and it is deliberately weaker than it
+    /// looks: it validates only the *shape* of the stored form — the
+    /// digest is 64 lowercase hex characters, the plan holds at most
+    /// [`GRAPH_NODES_MAX`] steps, every step names identifier-shaped
+    /// nodes, and no step target repeats. Whether the form belongs to
+    /// a given document is not decided here; that is exactly what
+    /// [`PublishedGraph::state`] and [`PublishedGraph::admit`] judge,
+    /// so a stored stale form reconstructs faithfully instead of
+    /// being silently recompiled into a current one.
+    pub fn from_stored(source_digest: String, plan: Vec<PlanStep>) -> Result<Self, GraphError> {
+        let digest_ok = source_digest.len() == DIGEST_HEX_CHARS
+            && source_digest
+                .chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
+        if !digest_ok {
+            return Err(GraphError::InvalidDigest {
+                value: source_digest,
+            });
+        }
+        if plan.len() > GRAPH_NODES_MAX {
+            return Err(GraphError::InvalidPlan {
+                reason: format!(
+                    "plan holds {} steps, over the {GRAPH_NODES_MAX} maximum",
+                    plan.len()
+                ),
+            });
+        }
+        let mut joint_seen: BTreeSet<&str> = BTreeSet::new();
+        let mut loop_seen: BTreeSet<&str> = BTreeSet::new();
+        let mut body_seen: BTreeSet<&str> = BTreeSet::new();
+        for step in &plan {
+            match step {
+                PlanStep::Joint { node } => {
+                    check_identifier("node", node, GRAPH_ID_CHARS_MAX)?;
+                    if !joint_seen.insert(node.as_str()) {
+                        return Err(GraphError::InvalidPlan {
+                            reason: format!("joint step for node {node:?} repeats"),
+                        });
+                    }
+                }
+                PlanStep::PerItem { loop_node, body } => {
+                    check_identifier("node", loop_node, GRAPH_ID_CHARS_MAX)?;
+                    check_identifier("node", body, GRAPH_ID_CHARS_MAX)?;
+                    if !loop_seen.insert(loop_node.as_str()) {
+                        return Err(GraphError::InvalidPlan {
+                            reason: format!("per-item step for loop {loop_node:?} repeats"),
+                        });
+                    }
+                    if !body_seen.insert(body.as_str()) {
+                        return Err(GraphError::InvalidPlan {
+                            reason: format!("per-item body {body:?} repeats"),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(PublishedGraph {
+            source_digest,
+            plan,
+        })
     }
 
     /// Compute the publication state of `doc` against this form.

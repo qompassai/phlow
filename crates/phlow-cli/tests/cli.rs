@@ -7,8 +7,8 @@
 //! originates.
 
 use std::io::Write as _;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -493,6 +493,169 @@ fn bare_invocation_enters_tui_and_exits_on_eof() {
 fn read_unit(name: &str) -> String {
     std::fs::read_to_string(packaging_dir().join(name))
         .unwrap_or_else(|_| panic!("packaging/{name} must exist"))
+}
+
+// --- stored graphs -----------------------------------------------------------
+
+const GRAPH_DOC: &str = r#"{"nodes":[
+    {"id":"summarize","kind":"step","params":{"task":"summarize the workspace"},
+     "inputs":[],"outputs":[],"body":null}],
+  "edges":[]}"#;
+
+const GRAPH_DOC_EDITED: &str = r#"{"nodes":[
+    {"id":"summarize","kind":"step","params":{"task":"summarize the workspace briefly"},
+     "inputs":[],"outputs":[],"body":null}],
+  "edges":[]}"#;
+
+/// A scratch dir with a dead-backend config (deterministic run
+/// refusals, like `run_without_ollama_fails_closed_with_exit_1`) and
+/// a graph document file. Returns (dir, config_path, document_path).
+fn graph_scratch(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+    let dead_port = listener.local_addr().expect("local addr").port();
+    drop(listener);
+    let dir = std::env::temp_dir().join(format!("phlow-cli-graph-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create graph scratch dir");
+    let config_path = dir.join("config.toml");
+    std::fs::write(
+        &config_path,
+        format!("[ollama]\nbase_url = \"http://127.0.0.1:{dead_port}\"\ntimeout = 5.0\n"),
+    )
+    .expect("write dead-backend config");
+    let document_path = dir.join("doc.json");
+    std::fs::write(&document_path, GRAPH_DOC).expect("write graph document");
+    (dir, config_path, document_path)
+}
+
+fn run_phlow(config_path: &Path, args: &[&str]) -> Output {
+    let mut argv: Vec<std::ffi::OsString> =
+        vec!["--config".into(), config_path.as_os_str().to_owned()];
+    argv.extend(args.iter().map(std::ffi::OsString::from));
+    phlow().args(&argv).output().expect("spawn phlow")
+}
+
+fn publish_graph(config_path: &Path, document_path: &Path, bundle_path: &Path) -> Output {
+    run_phlow(
+        config_path,
+        &[
+            "graph",
+            "publish",
+            document_path.to_str().expect("utf8 path"),
+            "--out",
+            bundle_path.to_str().expect("utf8 path"),
+        ],
+    )
+}
+
+#[test]
+fn graph_publish_writes_a_bundle_and_check_reports_current() {
+    let (dir, config_path, document_path) = graph_scratch("publish");
+    let bundle_path = dir.join("bundle.json");
+    let output = publish_graph(&config_path, &document_path, &bundle_path);
+    assert_eq!(output.status.code(), Some(0), "publish: {output:?}");
+    let lines = stdout_lines(&output);
+    assert_eq!(lines.len(), 1, "exactly one JSON line on stdout");
+    let report: Value = serde_json::from_str(&lines[0]).expect("stdout is JSON");
+    assert_eq!(report["status"], "ok");
+    assert_eq!(report["plan_steps"], 1);
+    assert!(bundle_path.exists(), "the bundle file must exist");
+
+    let output = run_phlow(
+        &config_path,
+        &["graph", "check", bundle_path.to_str().expect("utf8 path")],
+    );
+    assert_eq!(output.status.code(), Some(0), "check: {output:?}");
+    let lines = stdout_lines(&output);
+    let report: Value = serde_json::from_str(&lines[0]).expect("stdout is JSON");
+    assert_eq!(report["status"], "ok");
+    assert_eq!(report["state"], "current");
+    assert_eq!(report["published_digest"], report["current_digest"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn graph_run_on_a_tampered_bundle_exits_2_naming_the_digest() {
+    let (dir, config_path, document_path) = graph_scratch("tampered");
+    let bundle_path = dir.join("bundle.json");
+    let output = publish_graph(&config_path, &document_path, &bundle_path);
+    assert_eq!(output.status.code(), Some(0), "publish: {output:?}");
+    // Tamper with the stored document only; the bundle digest must
+    // catch it before anything runs.
+    let text = std::fs::read_to_string(&bundle_path).expect("read bundle");
+    let tampered = text.replace("summarize the workspace", "summarize the workspace!");
+    assert_ne!(text, tampered, "the tamper must change the file");
+    std::fs::write(&bundle_path, tampered).expect("write tampered bundle");
+    let output = run_phlow(
+        &config_path,
+        &["run", "--graph", bundle_path.to_str().expect("utf8 path")],
+    );
+    assert_eq!(output.status.code(), Some(2), "run: {output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("digest mismatch"),
+        "stderr must name the digest failure: {stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn graph_run_on_a_stale_bundle_is_refused_then_admitted_knowingly() {
+    let (dir, config_path, document_path) = graph_scratch("stale");
+    let bundle_path = dir.join("bundle.json");
+    let output = publish_graph(&config_path, &document_path, &bundle_path);
+    assert_eq!(output.status.code(), Some(0), "publish: {output:?}");
+    // Rewrite the bundle as the stale pair: the edited document beside
+    // the original published form (a legal store; admission judges).
+    let doc = phlow_config::load_graph_document(&document_path).expect("load document");
+    let published = doc.publish().expect("publish in-process");
+    std::fs::write(&document_path, GRAPH_DOC_EDITED).expect("write edited document");
+    let edited = phlow_config::load_graph_document(&document_path).expect("load edited document");
+    phlow_config::save_graph(&bundle_path, &edited, &published).expect("save stale pair");
+
+    // `graph check` reports the state and exits 1.
+    let output = run_phlow(
+        &config_path,
+        &["graph", "check", bundle_path.to_str().expect("utf8 path")],
+    );
+    assert_eq!(output.status.code(), Some(1), "check: {output:?}");
+    let lines = stdout_lines(&output);
+    let report: Value = serde_json::from_str(&lines[0]).expect("stdout is JSON");
+    assert_eq!(report["state"], "stale");
+
+    // Default policy: `run --graph` refuses, naming the staleness.
+    let output = run_phlow(
+        &config_path,
+        &["run", "--graph", bundle_path.to_str().expect("utf8 path")],
+    );
+    assert_eq!(output.status.code(), Some(2), "run: {output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("stale"),
+        "stderr must name the staleness: {stderr}"
+    );
+
+    // Knowing use: admitted, and the run reaches the runtime — which
+    // refuses the dead backend in its report (status "error", exit 1),
+    // proving the graph path handed over instead of refusing.
+    let output = run_phlow(
+        &config_path,
+        &[
+            "run",
+            "--graph",
+            bundle_path.to_str().expect("utf8 path"),
+            "--admit-stale",
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "run --admit-stale: {output:?}"
+    );
+    let lines = stdout_lines(&output);
+    let report: Value = serde_json::from_str(&lines[0]).expect("stdout is JSON");
+    assert_eq!(report["status"], "error", "report: {report}");
+    assert_eq!(report["graph"]["stale"], true, "report: {report}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -67,12 +67,29 @@ only through translation:
    and no partial graph is produced. Extending coverage means
    extending the table — deliberately, one kind at a time.
 
+## Persistence and `phlow run`
+
+A graph persists as one JSON bundle (`phlow graph publish doc.json
+--out bundle.json`): the document, its published form, and a bundle
+digest covering both. Loading revalidates the document through the
+grammar's constructors and verifies the bundle digest before
+anything runnable exists, so a tampered document, published digest,
+or plan fails by name. Saving never judges staleness and loading
+never admits; `phlow graph check bundle.json` reports the pair's
+publication state, and admission happens at run time under the
+staleness law above: `phlow run --graph bundle.json` refuses a stale
+graph naming both digests, and `--admit-stale` runs it knowingly with
+`stale: true` on the run report's `graph` object. The admitted plan
+is rendered in plan order as one bounded task and handed to the same
+planner → coder → reviewer runtime as a bare `run`; task words are
+the run context and the per-item list for loop steps (a loop step
+with no words refuses by name). A graph grants no trust and names no
+commands; node parameters are data in the task text, never argv.
+
 ## What is deliberately not here yet
 
-Graph documents are constructed and validated in Rust; there is no
-on-disk graph file format, no loader, and no `phlow run` wiring for
-published graphs. Loop bodies are single named steps, not nested
-subgraphs. Translation tables are Rust data, not operator files. The
-foreign parser covers the ComfyUI API format, not the canvas export.
-Each of those is a separate, named decision; the grammar above is
-the part they must all obey.
+Loop bodies are single named steps, not nested subgraphs.
+Translation tables are Rust data, not operator files. The foreign
+parser covers the ComfyUI API format, not the canvas export. Each of
+those is a separate, named decision; the grammar above is the part
+they must all obey.
