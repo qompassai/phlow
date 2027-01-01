@@ -50,6 +50,11 @@
       "resource_type": "software"
     },
     {
+      "identifier": "https://orcid.org/0000-0002-0302-4812",
+      "relation": "isAuthorOf",
+      "resource_type": "other"
+    },
+    {
       "identifier": "https://github.com/qompassai/phlow/actions",
       "relation": "isCompiledBy",
       "resource_type": "workflow"
