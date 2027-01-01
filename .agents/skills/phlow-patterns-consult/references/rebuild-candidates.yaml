@@ -1,0 +1,159 @@
+# Rebuild-candidates annex — in the registry grammar.
+#
+# Banked shape from the build-your-own-x mapping review
+# (~/workspace/repo-review-20261206/REPORT-REDTEAM-TEMPLATES.md):
+# BYOX categories filtered to the rows with verified estate
+# correspondence. Every entry is a brief seed written by the
+# estate, citing BYOX as its lead. It rides inside this catalogue
+# because the catalogue is the home that review named.
+#
+# Licence: BYOX has NO LICENSE file; its README asserts a CC0
+# waiver by CodeCrafters, Inc. over the index itself (recorded as
+# README-asserted). Every linked tutorial is individually licensed
+# and nothing from any tutorial is taken here — entries cite the
+# category as a lead, and any future rebuild brief checks its
+# chosen tutorial's terms per item before use.
+#
+# All entries are status: speculative by construction — a rebuild
+# candidate is a proposal, not a pattern the estate already runs —
+# and each names its consumer and why it is banked here.
+
+- title: Rebuild candidate — programming language / VM
+  slug: rebuild-programming-language-vm
+  path: registry.yaml#rebuild-programming-language-vm
+  tags: [rebuild-candidate]
+  authors: [estate]
+  date: 2026-12-06
+  status: speculative
+  consumer: Diver / Moonwalk tooling literacy; phlow runtime work
+  statement: >-
+    SPECULATIVE — banked because language and VM mechanics are core
+    estate literacy (a Lua toolchain, a debugger, an agent
+    runtime), and a from-scratch interpreter or VM is the cleanest
+    way to keep that literacy honest. Brief seed: a small
+    tree-walking interpreter with a debugger hook, gated by a
+    conformance suite the brief itself writes.
+  applicability: >-
+    As a study/rebuild candidate when a language-mechanics gap is
+    demonstrated in existing tooling — not as a product.
+  instance: >-
+    No worked instance; named consumer is the estate's existing
+    language work (Diver's Lua tooling and DAP stack, phlow's
+    runtime). Lead: build-your-own-x categories "Programming
+    Language" and "Emulator / Virtual Machine".
+
+- title: Rebuild candidate — database / storage engine
+  slug: rebuild-database-storage-engine
+  path: registry.yaml#rebuild-database-storage-engine
+  tags: [rebuild-candidate]
+  authors: [estate]
+  date: 2026-12-06
+  status: speculative
+  consumer: estate store work (Bloch store, torori catalogue, weft)
+  statement: >-
+    SPECULATIVE — banked because the estate already builds storage
+    (an append-shaped memory store, an 83k-row catalogue, a
+    graph-format store built in a day), so storage-engine
+    fundamentals are load-bearing knowledge. Brief seed: a paged
+    key-value store with a write-ahead log, gated by crash-recovery
+    tests.
+  applicability: >-
+    When a new estate store is commissioned and its author wants
+    the fundamentals exercised first, or when an existing store's
+    failure mode traces to a misunderstood storage primitive.
+  instance: >-
+    No worked instance as a rebuild; the consumer's existing
+    stores are named above. Lead: build-your-own-x category
+    "Database".
+
+- title: Rebuild candidate — search engine
+  slug: rebuild-search-engine
+  path: registry.yaml#rebuild-search-engine
+  tags: [rebuild-candidate]
+  authors: [estate]
+  date: 2026-12-06
+  status: speculative
+  consumer: estate semantic-search skill (knowledge-semantic-search-run)
+  statement: >-
+    SPECULATIVE — banked because hybrid retrieval over estate
+    corpora is a live, growing surface and its ranking behaviour
+    should be understood, not just consumed. Brief seed: an
+    inverted index with BM25 ranking over a frozen corpus, gated
+    by a planted-document retrieval control.
+  applicability: >-
+    When retrieval quality becomes a demonstrated problem in the
+    estate search skill and the fix requires index-level, not
+    query-level, understanding.
+  instance: >-
+    No worked instance; the estate-native semantic search build of
+    2026-12-06 is the consumer that would inherit the lessons.
+    Lead: build-your-own-x category "Search Engine".
+
+- title: Rebuild candidate — network stack / web server
+  slug: rebuild-network-stack-web-server
+  path: registry.yaml#rebuild-network-stack-web-server
+  tags: [rebuild-candidate]
+  authors: [estate]
+  date: 2026-12-06
+  status: speculative
+  consumer: rose serving; buccaneer sandbox work
+  statement: >-
+    SPECULATIVE — banked at partial strength: the estate works at
+    protocol level (gRPC, WebTransport, MCP transports) rather
+    than raw-stack level, so this candidate serves protocol
+    literacy, not a queued build. Brief seed: a minimal HTTP/1.1
+    server over raw sockets with a byte-exact request-parsing
+    suite.
+  applicability: >-
+    When a serving bug or a protocol question cannot be answered
+    from the framework's documentation and first-principles
+    knowledge is the missing instrument.
+  instance: >-
+    No worked instance; consumers named above. Lead:
+    build-your-own-x categories "Network Stack" and "Web Server".
+
+- title: Rebuild candidate — shell / command-line tool
+  slug: rebuild-shell-cli
+  path: registry.yaml#rebuild-shell-cli
+  tags: [rebuild-candidate]
+  authors: [estate]
+  date: 2026-12-06
+  status: speculative
+  consumer: estate CLI surfaces generally (dual-usability by-hand face)
+  statement: >-
+    SPECULATIVE — banked at partial strength: every estate tool
+    ships a CLI, so parsing, quoting, and exit-code discipline are
+    fleet-wide concerns, but no estate gap currently traces to
+    shell fundamentals. Brief seed: a small POSIX-flavoured shell
+    with pipelines and redirection, gated by a differential suite
+    against the host shell.
+  applicability: >-
+    As a sweep for gaps in the clean-room programme's coverage —
+    a class of system the estate has never put through a rebuild
+    evaluation — rather than as a response to a demonstrated need.
+  instance: >-
+    No worked instance; consumer is the fleet's CLI practice.
+    Lead: build-your-own-x categories "Shell" and "Command-Line
+    Tool".
+
+- title: Rebuild candidate — regex engine
+  slug: rebuild-regex-engine
+  path: registry.yaml#rebuild-regex-engine
+  tags: [rebuild-candidate]
+  authors: [estate]
+  date: 2026-12-06
+  status: speculative
+  consumer: agent guardrails (ERE checking); theodolite pattern work
+  statement: >-
+    SPECULATIVE — banked at adjacent strength: the guardrails'
+    catastrophic-command checking leans on regex semantics, and a
+    mismatch between assumed and actual semantics is a safety
+    property, not a style one. Brief seed: a small backtracking
+    regex engine with a differential suite against the host ERE
+    implementation on adversarial patterns.
+  applicability: >-
+    When a guardrail rule behaves unexpectedly and the question is
+    whether the pattern or the engine's semantics are at fault.
+  instance: >-
+    No worked instance; consumers named above. Lead:
+    build-your-own-x category "Regex Engine".

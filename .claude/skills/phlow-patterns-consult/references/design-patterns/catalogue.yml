@@ -1,0 +1,40 @@
+# Design-patterns annex — wannier-shape cells, estate-authored.
+#
+# Registration in the wannier format of record: a root catalogue
+# registering every cell by name and file. Each cell is an
+# estate-authored pattern document (name, forces, estate instance,
+# counter-instance) — see the individual files. The annex is an
+# annex to the phlow pattern catalogue (../..), NOT an enrolment
+# in wannier itself and NOT in boudoir (closed Bloch label set;
+# ruled out in the batch-5 review).
+#
+# Leads: DovAmir/awesome-design-patterns — which patterns to author
+# was led by that list's categories and by the batch-5 review's
+# named mappings (circuit breaker, saga, CQRS-class shapes). The
+# list carries no pattern text and none was taken; every cell's
+# prose is estate-authored and n-gram-checked (see the lane record
+# and LICENCE-LEDGER.md).
+
+annex: design-patterns
+parent: phlow-patterns-consult/registry.yaml
+cells:
+  - name: Circuit Breaker
+    file: circuit-breaker.md
+  - name: Saga
+    file: saga.md
+  - name: CQRS
+    file: cqrs.md
+  - name: Adapter
+    file: adapter.md
+  - name: Bulkhead
+    file: bulkhead.md
+  - name: Idempotent Consumer
+    file: idempotent-consumer.md
+  - name: Append-Only Log
+    file: append-only-log.md
+  - name: Strangler Fig
+    file: strangler-fig.md
+  - name: Anti-Corruption Layer
+    file: anti-corruption-layer.md
+  - name: Fail-Closed Gateway
+    file: fail-closed-gateway.md

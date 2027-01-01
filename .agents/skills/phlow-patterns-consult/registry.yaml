@@ -1,0 +1,404 @@
+# Phlow pattern catalogue — registry of record.
+#
+# Grammar adapted in shape only from openai/openai-cookbook's
+# registry.yaml (MIT; see SKILL.md provenance). No cookbook content,
+# text, or code is carried here: every entry is estate-authored and
+# names the estate instance it was distilled from.
+#
+# One entry = one pattern. Fields per entry:
+#   title, slug, path, tags, authors, date, status, consumer,
+#   statement, applicability, instance
+# status: established (a worked estate instance exists and is named)
+#         | speculative (no instance yet; consumer names who would
+#           use it and the entry must say why it is here anyway)
+# tags: drawn only from the taxonomy in registry.schema.json.
+# path: the entry's own anchor in this file (the registry is the
+#   document; there are no per-pattern files to drift from it).
+
+- title: Bounded planner-coder-reviewer loop
+  slug: bounded-planner-coder-reviewer
+  path: registry.yaml#bounded-planner-coder-reviewer
+  tags: [workflow, agents]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: phlow (all faces)
+  statement: >-
+    Split agent work into three bounded roles — a planner that
+    decomposes, a coder that executes against files and tools, and a
+    reviewer that judges the result — all sharing one safe runtime,
+    with named limits on iterations, tool calls, and context at every
+    stage. No role may widen another role's authority.
+  applicability: >-
+    Any multi-step agent task where a single undifferentiated loop
+    would blur planning, acting, and judging into one unverifiable
+    pass. Not for one-shot lookups a single tool call answers.
+  instance: >-
+    phlow itself: the Rust workspace's planner -> coder -> reviewer
+    workflows are the runtime's core shape, shared by the CLI, TUI,
+    MCP, and A2A faces (ai-mcp-mcp-skill-async-develop-phlow skill, architecture notes).
+
+- title: Operator-approved named checks
+  slug: operator-approved-named-checks
+  path: registry.yaml#operator-approved-named-checks
+  tags: [workflow, gate, safety]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: phlow-mcp (phlow_check)
+  statement: >-
+    A model may invoke only checks the operator has configured by
+    name, with the exact argv fixed in reviewed configuration. The
+    model selects among approved checks; it never composes a
+    command. --trusted widens nothing by itself.
+  applicability: >-
+    Any surface where an agent needs to run verification (tests,
+    linters, builds) on a host it does not own outright. The pattern
+    fails where the check set genuinely cannot be enumerated in
+    advance — then the answer is a human-run command, not a
+    model-composed one.
+  instance: >-
+    phlow_check in phlow-mcp: operator-configured named checks only,
+    never arbitrary argv; the shared safe runtime's invariant list
+    forbids restoring model-selected command execution
+    (ai-mcp-mcp-skill-async-develop-phlow skill, MCP surface census 2026-12-02).
+
+- title: Read-only defaults, explicit escalation
+  slug: read-only-defaults-explicit-escalation
+  path: registry.yaml#read-only-defaults-explicit-escalation
+  tags: [gate, safety]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: phlow safe runtime (CLI, TUI, MCP)
+  statement: >-
+    Every tool and face starts read-only inside a containment root.
+    Write capability, remote access, and loopback exceptions are
+    each switched on by an explicit, reviewed configuration act —
+    never inferred from context, and never silently fallen back to
+    when a local route fails.
+  applicability: >-
+    Agent runtimes with real file tools. Especially load-bearing
+    where the same runtime serves interactive and unattended faces,
+    because the unattended face inherits whatever the defaults are.
+  instance: >-
+    phlow's safe runtime: POSIX file I/O with containment,
+    read-only defaults, explicit operator-reviewed TOML config,
+    loopback defaults with explicit remote opt-in and no silent
+    cloud fallback (ai-mcp-mcp-skill-async-develop-phlow skill).
+
+- title: Monotonic attention board
+  slug: monotonic-attention-board
+  path: registry.yaml#monotonic-attention-board
+  tags: [workflow, mcp, state]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: phlow-mcp attention tools; Diver/rose editor link
+  statement: >-
+    Shared cross-agent state lives on a board whose publishes carry
+    a sequence number; the board refuses a non-advancing seq, so a
+    stale or replayed publish cannot silently overwrite newer
+    state. Reads (focus, alignment, decide) are separate from the
+    additive write.
+  applicability: >-
+    Coordination state shared between agents or between an agent
+    and an editor, where last-writer-wins would lose updates.
+    Overkill for state with a single writer.
+  instance: >-
+    The phlow_attention_* tools in phlow-mcp: publish is an additive
+    write that refuses a non-advancing seq; focus, alignment, and
+    decide are read-only (ai-mcp-mcp-skill-async-develop-phlow skill, MCP census).
+
+- title: Seed-frozen splits, sealed confirmation set
+  slug: seed-frozen-splits-sealed-confirmation
+  path: registry.yaml#seed-frozen-splits-sealed-confirmation
+  tags: [eval, training]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: phlow-trainlab, phlow-autoresearch
+  statement: >-
+    Before any training or tuning run, split data into train, dev,
+    and confirmation sets frozen by seed. Select everything —
+    checkpoints, prompts, hyperparameters — against dev only. Open
+    the confirmation set once, at the end, to confirm; a result
+    tuned on it is not a result.
+  applicability: >-
+    Any eval or training harness whose numbers will be cited as
+    evidence. The pattern is what makes a cited number mean
+    anything; without it, report the number as exploratory.
+  instance: >-
+    phlow's training/eval harness discipline (ai-mcp-mcp-skill-async-develop-phlow
+    skill, 2026-11-27 amendment): seed-frozen splits, checkpoint
+    selection on dev only, sealed confirmation set.
+
+- title: Executable rewards
+  slug: executable-rewards
+  path: registry.yaml#executable-rewards
+  tags: [eval, gate]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: phlow-autoresearch, estate lane gates generally
+  statement: >-
+    Scores that steer work come from executable checks — hidden
+    tests, deterministic gates, mechanical counters — never from a
+    model's or a human's impression of the output. Anything
+    countable is counted mechanically against ground truth.
+  applicability: >-
+    Autoresearch loops, lane acceptance, and any place a number
+    decides keep-vs-discard. Where the quality is genuinely an eye
+    or ear judgment, this pattern does not apply and the human
+    verdict is the gate — do not launder it into a proxy score.
+  instance: >-
+    The autoresearch discipline in phlow (rewards from hidden
+    tests / executable checks) and the estate verifier clause:
+    gates ship a positive control, counts are mechanical, a clean
+    result without its control is UNVERIFIED, not PASS.
+
+- title: One bounded change per loop iteration
+  slug: one-bounded-change-autoresearch
+  path: registry.yaml#one-bounded-change-autoresearch
+  tags: [eval, workflow, training]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: phlow-autoresearch
+  statement: >-
+    An automated improvement loop proposes exactly one bounded
+    change per iteration, evaluates it against the frozen harness,
+    and keeps or discards by the dev number. The loop never edits
+    its own scoring; a change it cannot attribute is a change it
+    cannot keep.
+  applicability: >-
+    Long-running optimisation over code or prompts where many
+    simultaneous changes would make every result uninterpretable.
+    Not for exploratory design work, which needs breadth first.
+  instance: >-
+    The Karpathy autoresearch loop wired into phlow
+    (phlow-autoresearch crate; ai-mcp-mcp-skill-async-develop-phlow skill amendment):
+    one bounded change, frozen harness, keep/discard by dev.
+
+- title: Deterministic gate fold (decide())
+  slug: deterministic-gate-fold
+  path: registry.yaml#deterministic-gate-fold
+  tags: [gate, safety, authorization]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: phlowgard (phlow's authorization gate)
+  statement: >-
+    Authorization is a pure, deterministic fold over an event log:
+    the same log and policy always produce the same decision, the
+    gate holds no clock and no hidden state, and deny dominates —
+    no later event widens what an earlier state forbade. The gate
+    proposes nothing and learns nothing; it only decides.
+  applicability: >-
+    Consequential allow/deny decisions over agent actions, where
+    the decision must be replayable and auditable after the fact.
+    Not a substitute for judgement calls that are not rule-shaped.
+  instance: >-
+    phlowgard's decide() over the trajectory event log (SemFW
+    hand-offs record, ~/workspace/semfw-20261206/RECORD.md): the
+    fold is the authorization of record for the MCP face, with
+    properties stated spec-side and attacked by planted weakenings
+    in the Kani proof lane.
+
+- title: Narrowing-only passport layer
+  slug: narrowing-only-passport-layer
+  path: registry.yaml#narrowing-only-passport-layer
+  tags: [gate, authorization, mcp]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: phlow-mcp mediation (SemFW hand-offs H1-H6)
+  statement: >-
+    A per-task signed passport may only narrow what the underlying
+    gate would allow: scope is drawn from policy-declared label
+    bundles confirmed by the operator, never granted by the
+    requester, and effective permission is the intersection of
+    passport, ceiling, and the deterministic gate — each layer can
+    refuse, none can widen another.
+  applicability: >-
+    Delegated or time-bound agent work where a task should carry
+    less authority than the agent's standing authority. A field
+    that lets the holder state its own scope is a widening channel
+    and is refused by construction.
+  instance: >-
+    The SemFW adoption in phlow-mcp (~/workspace/semfw-20261206/
+    RECORD.md): ES256 passports with label-bundle scope, the
+    paper's user-granted scope field refused, and the hybrid gate
+    landing as passport and ceiling and decide() conjoined.
+
+- title: Era guard, fail-closed
+  slug: era-guard-fail-closed
+  path: registry.yaml#era-guard-fail-closed
+  tags: [mcp, gate, protocol]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: phlow-mcp (rmcp server/client); Diver MCP client
+  statement: >-
+    A protocol surface pins exactly one protocol era and refuses
+    every other era's frames fail-closed, with golden tests pinning
+    the refusal bytes. Compatibility is a deliberate, itemised
+    delta — never a silent negotiation downward.
+  applicability: >-
+    Wire surfaces with versioned peers, where a quiet fallback
+    would change semantics invisibly. Costs real interop breadth;
+    spend it only where the semantics differ enough to matter.
+  instance: >-
+    phlow-mcp's guard.rs: modern era only (protocol 2026-07-28,
+    fleet ruling D-113), legacy frames refused fail-closed, golden
+    tests pin the refusal; Diver's client speaks the same era
+    (ai-mcp-mcp-skill-async-develop-phlow skill).
+
+- title: Manifest agreement gate
+  slug: manifest-agreement-gate
+  path: registry.yaml#manifest-agreement-gate
+  tags: [gate, mcp]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: phlow-mcp release gating
+  statement: >-
+    Where one fact (a version, a server name, a tool list) is
+    declared in several artefacts, a test mechanically asserts the
+    artefacts agree, so drift between them is a failing gate and
+    not a discovery made by a user. Single-source the fact where
+    possible; gate the agreement where it is not.
+  applicability: >-
+    Any crate or service whose identity is restated across code,
+    manifests, and discovery documents (agent cards, server.json).
+    The deliberate exceptions are named as exceptions in the gate,
+    not silently exempted.
+  instance: >-
+    phlow-mcp's tests/manifest_agreement.rs: crate version,
+    server.json entries, and the agent card must agree;
+    SERVER_VERSION is single-sourced from the crate version, and
+    the CLI's separate manual version string is a named,
+    deliberate exception (ai-mcp-mcp-skill-async-develop-phlow skill).
+
+- title: Intake gate before first load
+  slug: intake-gate-before-first-load
+  path: registry.yaml#intake-gate-before-first-load
+  tags: [gate, safety, serving]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: estate model intake (phlow/rose serving routes)
+  statement: >-
+    No model artefact is loaded, served, or handed to an agent
+    before a static, fail-closed intake scan returns PASS for its
+    exact hash. FAIL or SUSPICIOUS blocks and quarantines by move,
+    never by deletion on scan authority alone; adjudications are
+    recorded per hash and carry across copies.
+  applicability: >-
+    GGUF and other model artefacts entering the estate from any
+    source, including package-manager-style pulls. The scan is
+    static analysis only — the gate never executes the artefact
+    it is judging.
+  instance: >-
+    gguf-radar for GGUF and model_gate.py (v1.2 of record since
+    2026-12-06) for other artefacts, with per-sha256 adjudications
+    in ~/workspace/model-gate-20261203/RECORD.md; gate changes must
+    re-run both control families or the change is UNVERIFIED.
+
+- title: Single-sourced tool specs
+  slug: single-sourced-tool-specs
+  path: registry.yaml#single-sourced-tool-specs
+  tags: [mcp, protocol]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: phlow-mcp; fleet rmcp servers by precedent
+  statement: >-
+    A server's tools are declared once, in one function, and every
+    surface — dispatch, schema, annotations, documentation — is
+    derived from that declaration. Each tool carries its full
+    annotation set (read-only / destructive / idempotent) from
+    birth, and schemas are strict: undeclared properties are
+    refused, not ignored.
+  applicability: >-
+    Any MCP or tool-calling surface. The cost is discipline at
+    declaration time; the payoff is that the declared surface and
+    the live surface cannot quietly diverge — and where they might,
+    contract testing (separate pattern) catches it.
+  instance: >-
+    phlow-mcp's tool_specs(): the seven phlow_* tools single-sourced
+    with all four MCP annotations from birth and
+    additionalProperties: false schemas; the wire contract lives in
+    protocol.rs and renames are itemised deltas (ai-mcp-mcp-skill-async-develop-phlow
+    skill).
+
+- title: Identity-bound publish
+  slug: identity-bound-publish
+  path: registry.yaml#identity-bound-publish
+  tags: [mcp, safety, state]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: phlow-mcp attention tools
+  statement: >-
+    A write to shared state is bound to the caller's declared
+    identity carried in request metadata; a request with no
+    identity fails closed. Attribution is therefore structural —
+    a publish cannot be spoofed as another client's by omitting
+    or forging an unauthenticated field after the fact.
+  applicability: >-
+    Shared boards, queues, and logs with multiple writers. The
+    identity here is a binding, not an authentication proof; where
+    real authentication exists, bind to that instead.
+  instance: >-
+    phlow-mcp attention tools bind publishes to the clientInfo
+    name in request _meta; a request with no identity fails closed
+    (ai-mcp-mcp-skill-async-develop-phlow skill, MCP census).
+
+- title: Input-required operator approval (second face, same gate)
+  slug: input-required-operator-approval
+  path: registry.yaml#input-required-operator-approval
+  tags: [workflow, gate, agents]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: phlow A2A face
+  statement: >-
+    A second protocol face over the same runtime adds no second
+    execution path: an inbound task parks in an input-required
+    state until the operator approves it at the serving terminal,
+    behind the same approval gate as the first face. New surface,
+    same authority.
+  applicability: >-
+    Adding A2A, HTTP, or editor faces to an existing agent
+    runtime. The failure mode this prevents is the new face
+    becoming the unguarded door into an otherwise gated system.
+  instance: >-
+    phlow's A2A face (phlow a2a-serve, loopback HTTP, off unless
+    explicitly enabled, malformed config fail-closed): inbound
+    tasks wait in TASK_STATE_INPUT_REQUIRED for operator approval;
+    the agent card describes both faces and there is no second
+    execution path (ai-mcp-mcp-skill-async-develop-phlow skill).
+
+- title: Declared-vs-live contract testing
+  slug: declared-vs-live-contract-testing
+  path: registry.yaml#declared-vs-live-contract-testing
+  tags: [mcp, gate, eval]
+  authors: [estate]
+  date: 2026-12-06
+  status: established
+  consumer: estate MCP fleet (local-mcp-contract-testing skill)
+  statement: >-
+    Probe the live server and diff what it actually serves —
+    tool list, schemas, declared access — against the declared
+    surface of record. A write-capable tool hiding behind a
+    read-only declaration, or a schema that has drifted from its
+    spec, is a finding of the probe, not an opinion about the code.
+  applicability: >-
+    Any server whose declared surface is a contract others rely
+    on. Complements, never replaces, the server's own unit
+    battery: the probe sees the wire, the battery sees the logic.
+  instance: >-
+    The local-mcp-contract-testing skill: live tools/list probes
+    diffed against declared surfaces across the estate MCP fleet,
+    with declared-vs-detected access grading at release time.

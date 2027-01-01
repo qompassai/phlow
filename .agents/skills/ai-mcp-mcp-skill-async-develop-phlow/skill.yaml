@@ -1,0 +1,10 @@
+name: ai_mcp_mcp_skill_async_develop_phlow
+title: Local flow agent
+description: 'Work on phlow, the Owner''s agent runtime (Rust workspace only; the legacy Python tree was removed 2026-12-19): bounded planner→coder→reviewer workflows with a shared safe runtime for CLI, TUI, MCP, and the A2A face, plus operator-approved checks. Use when editing phlow crates or its MCP surface (the eight phlow_* tools), or when debugging the phlow↔rose MCP/editor link.'
+include_in_prompt: true
+availability:
+  confidential_vm: true
+  needs_speech: false
+skill_improvement:
+  managed: true
+  needs_review: true

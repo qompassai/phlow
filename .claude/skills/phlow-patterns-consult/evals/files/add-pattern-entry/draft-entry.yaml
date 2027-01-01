@@ -1,0 +1,11 @@
+title: Nightly mirror resync after landing
+slug: landing-mirror-resync
+path: phlow-patterns/landing-mirror-resync
+tags: [workflow, mcp]
+authors: [pax]
+date: 2026-12-19
+status: active
+consumer: torogao landing lanes
+statement: A landing that pushes branch to origin main also resyncs the mirror's local main in the same act, or names the stale checkout and its disposition in the landing record.
+applicability: Any estate landing with a local mirror of the pushed repo.
+instance: Mirror resync carried in the torogao landing records since the rule landed.
