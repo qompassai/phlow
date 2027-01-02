@@ -1819,6 +1819,7 @@ dependencies = [
 name = "phlow-a2a"
 version = "0.1.0"
 dependencies = [
+ "p256",
  "phlow-attention",
  "phlow-phlowgard",
  "reqwest",

@@ -92,6 +92,12 @@ pub fn transition_valid(from: TaskState, to: TaskState) -> bool {
 struct Record {
     task: Task,
     cancel_flag: Arc<AtomicBool>,
+    /// The transport identity of the caller that created the
+    /// task (the bearer-token name, or `None` on a tokenless
+    /// loopback server). Object-level authorisation: task-scoped
+    /// operations compare the caller against this binding, and a
+    /// mismatch is indistinguishable from a missing task.
+    owner: Option<String>,
 }
 
 /// The task store. One value, owned explicitly (by the server);
@@ -138,7 +144,12 @@ impl TaskStore {
     /// # Errors
     ///
     /// [`StoreError::Full`] at capacity.
-    pub fn create(&mut self, message: Message, now: &str) -> Result<Task, StoreError> {
+    pub fn create(
+        &mut self,
+        message: Message,
+        owner: Option<&str>,
+        now: &str,
+    ) -> Result<Task, StoreError> {
         if self.records.len() >= TASKS_MAX {
             return Err(StoreError::Full);
         }
@@ -167,10 +178,19 @@ impl TaskStore {
             Record {
                 task: task.clone(),
                 cancel_flag: Arc::new(AtomicBool::new(false)),
+                owner: owner.map(str::to_owned),
             },
         );
         self.creation_order.push(task_id);
         Ok(task)
+    }
+
+    /// The owner binding of one task: `None` when the task does
+    /// not exist, `Some(owner)` when it does (the owner itself is
+    /// `None` for a task created by an unauthenticated caller on
+    /// a tokenless server).
+    pub fn owner_of(&self, id: &str) -> Option<Option<String>> {
+        self.records.get(id).map(|record| record.owner.clone())
     }
 
     /// Fetch a task, with history truncated to the most recent
@@ -303,6 +323,18 @@ impl TaskStore {
     /// clamped to 1–100 (default 50), page token = the next offset,
     /// creation order stable.
     pub fn list(&self, params: &ListTasksParams) -> ListTasksResult {
+        self.list_scoped(params, None)
+    }
+
+    /// [`TaskStore::list`] with an owner scope: `Some(viewer)`
+    /// restricts the result to tasks whose owner binding equals
+    /// `viewer` (a caller sees its own tasks and no others);
+    /// `None` is the unscoped internal view.
+    pub fn list_scoped(
+        &self,
+        params: &ListTasksParams,
+        viewer: Option<Option<&str>>,
+    ) -> ListTasksResult {
         let page_size = params.page_size.unwrap_or(50).clamp(1, 100);
         let offset: usize = params
             .page_token
@@ -313,6 +345,10 @@ impl TaskStore {
             .creation_order
             .iter()
             .filter_map(|id| self.records.get(id))
+            .filter(|record| match viewer {
+                Some(viewer) => record.owner.as_deref() == viewer,
+                None => true,
+            })
             .map(|record| &record.task)
             .filter(|task| {
                 params
@@ -397,7 +433,7 @@ mod tests {
     fn store_with_task() -> (TaskStore, Task) {
         let mut store = TaskStore::new(42);
         let task = store
-            .create(Message::text("m1", "do the thing"), NOW)
+            .create(Message::text("m1", "do the thing"), None, NOW)
             .expect("create");
         (store, task)
     }
@@ -511,7 +547,7 @@ mod tests {
         let mut ids = Vec::new();
         for index in 0..5 {
             let task = store
-                .create(Message::text(&format!("m{index}"), "x"), NOW)
+                .create(Message::text(&format!("m{index}"), "x"), None, NOW)
                 .expect("create");
             ids.push(task.id);
         }
@@ -544,8 +580,35 @@ mod tests {
         let (mut store, task) = store_with_task();
         let mut follow_up = Message::text("m9", "more detail");
         follow_up.context_id = Some(task.context_id.clone());
-        let second = store.create(follow_up, NOW).expect("second task");
+        let second = store.create(follow_up, None, NOW).expect("second task");
         assert_eq!(second.context_id, task.context_id);
         assert_ne!(second.id, task.id);
+    }
+
+    #[test]
+    fn owner_binding_scopes_listing_and_lookup() {
+        let mut store = TaskStore::new(31);
+        let alice_task = store
+            .create(Message::text("a1", "alice's"), Some("alice"), NOW)
+            .expect("alice task");
+        let anon_task = store
+            .create(Message::text("n1", "anonymous"), None, NOW)
+            .expect("anonymous task");
+        assert_eq!(
+            store.owner_of(&alice_task.id),
+            Some(Some("alice".to_string()))
+        );
+        assert_eq!(store.owner_of(&anon_task.id), Some(None));
+        assert_eq!(store.owner_of("task-missing"), None);
+        let alice_view = store.list_scoped(&ListTasksParams::default(), Some(Some("alice")));
+        assert_eq!(alice_view.tasks.len(), 1);
+        assert_eq!(alice_view.tasks[0].id, alice_task.id);
+        let bob_view = store.list_scoped(&ListTasksParams::default(), Some(Some("bob")));
+        assert_eq!(bob_view.tasks.len(), 0);
+        let anon_view = store.list_scoped(&ListTasksParams::default(), Some(None));
+        assert_eq!(anon_view.tasks.len(), 1);
+        assert_eq!(anon_view.tasks[0].id, anon_task.id);
+        // The unscoped internal view still sees everything.
+        assert_eq!(store.list(&ListTasksParams::default()).tasks.len(), 2);
     }
 }
